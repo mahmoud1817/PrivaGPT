@@ -45,4 +45,68 @@ class ShellSanitizerAndToolParserTest {
         assertEquals("540", calls[0].args["x"])
         assertEquals("1280", calls[0].args["y"])
     }
+
+    @Test
+    fun rejectsPreQuotedPlaceholderBreakoutAttempt() {
+        val singleQuoted = ShellSanitizer.renderSafeCommand(
+            "echo '{{msg}}'",
+            mapOf("msg" to "x' & id #")
+        )
+        assertTrue(singleQuoted.isFailure)
+
+        val doubleQuoted = ShellSanitizer.renderSafeCommand(
+            "echo \"{{msg}}\"",
+            mapOf("msg" to "hello")
+        )
+        assertTrue(doubleQuoted.isFailure)
+
+        val unclosed = ShellSanitizer.validateTemplate("echo 'unclosed {{msg}}")
+        assertTrue(unclosed.isFailure)
+    }
+
+    @Test
+    fun rejectsBackgroundAmpersandAndRedirectionInArgs() {
+        for (bad in listOf("a & id", "a < /etc/hosts", "a > /tmp/pwn", "a\u0000b", "a \$HOME")) {
+            val res = ShellSanitizer.renderSafeCommand("echo {{msg}}", mapOf("msg" to bad))
+            assertTrue("Expected failure for arg: $bad", res.isFailure)
+        }
+    }
+
+    @Test
+    fun blocksPostSubstitutionProtectedCommandConstruction() {
+        val res = ShellSanitizer.renderSafeCommand(
+            "pm {{sub}} com.example",
+            mapOf("sub" to "uninstall")
+        )
+        assertTrue(res.isFailure)
+
+        val cmdPkg = ShellSanitizer.renderSafeCommand(
+            "cmd package {{sub}} com.example",
+            mapOf("sub" to "disable")
+        )
+        assertTrue(cmdPkg.isFailure)
+    }
+
+    @Test
+    fun renderSafeUriBlocksFileContentIntentAndJavascriptSchemes() {
+        val blockedTemplates = listOf(
+            "file:///data/data/com.privagpt.mobile/databases/{{name}}",
+            "content://com.android.contacts/data/{{id}}",
+            "intent://scan/#Intent;scheme=zxing;end?q={{q}}",
+            "javascript:alert({{q}})",
+            "data:text/html,{{q}}",
+            "no-scheme-path/{{q}}"
+        )
+        for (tpl in blockedTemplates) {
+            val args = ShellSanitizer.extractPlaceholders(tpl).associateWith { "1" }
+            assertTrue("Expected failure for URI: $tpl", ShellSanitizer.renderSafeUri(tpl, args).isFailure)
+        }
+
+        val ok = ShellSanitizer.renderSafeUri(
+            "https://example.com?q={{q}}",
+            mapOf("q" to "hello world")
+        )
+        assertTrue(ok.isSuccess)
+        assertEquals("https://example.com?q=hello%20world", ok.getOrNull())
+    }
 }

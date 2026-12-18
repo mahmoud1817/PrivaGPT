@@ -32,6 +32,7 @@ import com.privagpt.mobile.ai.provider.HybridRouteExplanation
 import com.privagpt.mobile.ai.rag.HybridRagStore
 import com.privagpt.mobile.core.hardware.HardwareProfile
 import com.privagpt.mobile.core.hardware.PreferredAiMode
+import com.privagpt.mobile.core.perception.PrivacyRedactor
 import com.privagpt.mobile.core.perception.PromptInjectionGuard
 import com.privagpt.mobile.core.perception.ScreenContextBus
 import com.privagpt.mobile.core.perception.ScreenSnapshot
@@ -39,6 +40,7 @@ import com.privagpt.mobile.core.safety.AgentExecutionMonitor
 import com.privagpt.mobile.core.security.SecureKeyStore
 import com.privagpt.mobile.data.db.AuditDao
 import com.privagpt.mobile.data.db.AuditLogEntity
+import com.privagpt.mobile.data.db.ToolEntity
 import com.privagpt.mobile.data.db.ToolKind
 import com.privagpt.mobile.domain.tools.CommandTriggerRegistry
 import com.privagpt.mobile.domain.tools.InstalledAppRegistry
@@ -61,11 +63,13 @@ import com.privagpt.mobile.shizuku.ShizukuExecutor
 import com.privagpt.mobile.shizuku.ToolExecutionResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.io.File
 import java.util.Locale
@@ -223,6 +227,12 @@ class PrivaAgentOrchestrator(
                 onHybridRouteDecided?.invoke(HybridRouteExplanation.DEVICE_FOR_PRIVACY)
             }
         }
+        val resolvedExpectedModel = expectedCloudModel
+            ?: (modelRole?.let { keyStore.cloudModelForRole(it, expectedCloudBaseUrl ?: keyStore.apiBaseUrl) }
+                ?.ifBlank { null }
+                ?: keyStore.apiModel)
+                .trim()
+                .takeIf { expectedCloudBaseUrl != null && it.isNotBlank() }
         provider.streamGenerate(
             ProviderRequest(
                 systemPrompt = systemPrompt,
@@ -240,7 +250,7 @@ class PrivaAgentOrchestrator(
                 modelRole = modelRole,
                 localModelPathOverride = assignedLocalPath.takeIf(String::isNotBlank),
                 expectedCloudBaseUrl = expectedCloudBaseUrl,
-                expectedCloudModel = expectedCloudModel,
+                expectedCloudModel = resolvedExpectedModel,
                 onBackendSelected = onBackendSelected,
                 onHybridRouteDecided = onHybridRouteDecided,
                 requiredHybridBackend = requiredHybridBackend
@@ -291,7 +301,9 @@ class PrivaAgentOrchestrator(
             ).also { logAudit(modeTag, it) }
         }
 
-        if (registered.requiresConfirmation && !bypassConfirmation) {
+        if ((registered.requiresConfirmation ||
+                registered.kind == ToolKind.SHELL_TEMPLATE ||
+                registered.kind == ToolKind.INTENT_URI) && !bypassConfirmation) {
             return ToolExecutionResult(
                 success = false,
                 toolName = call.tool,
@@ -522,14 +534,13 @@ class PrivaAgentOrchestrator(
                 }
                 val nextCall = detectedCalls.first()
                 val registered = toolRepository.findByName(nextCall.tool)
-                val blockedByInjectionGuard = injectionScan.suspicious && PromptInjectionGuard.isSensitiveTool(nextCall.tool)
+                val blockedByInjectionGuard = injectionScan.suspicious
                 if (blockedByInjectionGuard) PrivacyFirewall.guard("prompt_guard", 1)
-                val canAutoExecute = autoExecuteSafeTools &&
-                    !blockedByInjectionGuard &&
-                    registered != null &&
-                    registered.enabled &&
-                    !registered.requiresConfirmation &&
-                    registered.kind != ToolKind.SHELL_TEMPLATE
+                val canAutoExecute = canAutoExecuteTool(
+                    autoExecuteSafeTools = autoExecuteSafeTools,
+                    blockedByInjectionGuard = blockedByInjectionGuard,
+                    registered = registered
+                )
 
                 if (!canAutoExecute) {
                     val reason = if (blockedByInjectionGuard) {
@@ -572,10 +583,12 @@ class PrivaAgentOrchestrator(
             )
         } catch (ce: CancellationException) {
             provider.cancel()
-            logAudit(
-                modeTag,
-                ToolExecutionResult(false, "agent_stop", "Aborted by user / Emergency Stop", 0L)
-            )
+            withContext(NonCancellable) {
+                logAudit(
+                    modeTag,
+                    ToolExecutionResult(false, "agent_stop", "Aborted by user / Emergency Stop", 0L)
+                )
+            }
             throw ce
         } finally {
             AgentExecutionMonitor.finishRun()
@@ -1046,15 +1059,17 @@ class PrivaAgentOrchestrator(
             PrivaAccessibilityService.instance.value?.getForegroundPackage(excludeOwnApp = true)
         }.getOrNull().orEmpty()
         val appPrefix = if (fgPkg.isNotBlank()) "[app=$fgPkg] " else ""
+        val redactedDetail = PrivacyRedactor.redactText(appPrefix + res.output).first.orEmpty().take(260)
         runCatching {
-            auditDao.insert(
+            auditDao.appendBounded(
                 AuditLogEntity(
                     mode = mode,
                     actionName = res.toolName,
-                    detail = (appPrefix + res.output).take(260),
+                    detail = redactedDetail,
                     success = res.success,
                     latencyMs = res.latencyMs
-                )
+                ),
+                keepCount = 500
             )
         }
     }
@@ -1065,5 +1080,17 @@ class PrivaAgentOrchestrator(
             "launch_app", "scroll", "back", "home",
             "browser_search", "youtube_search", "open_url", "whatsapp_message"
         )
+
+        internal fun canAutoExecuteTool(
+            autoExecuteSafeTools: Boolean,
+            blockedByInjectionGuard: Boolean,
+            registered: ToolEntity?
+        ): Boolean = autoExecuteSafeTools &&
+            !blockedByInjectionGuard &&
+            registered != null &&
+            registered.enabled &&
+            !registered.requiresConfirmation &&
+            registered.kind != ToolKind.SHELL_TEMPLATE &&
+            registered.kind != ToolKind.INTENT_URI
     }
 }

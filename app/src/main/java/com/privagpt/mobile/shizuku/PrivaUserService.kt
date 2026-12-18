@@ -14,6 +14,7 @@ import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
 import androidx.annotation.Keep
+import com.privagpt.mobile.BuildConfig
 import java.io.File
 import java.lang.reflect.Method
 import java.util.Locale
@@ -42,7 +43,7 @@ class PrivaUserService : IPrivaUserService.Stub {
     private fun cleanupStaleSiblings() {
         runCatching {
             val myPid = Process.myPid()
-            val res = execSync("pidof com.privagpt.mobile:privagpt_user_service", 1500)
+            val res = execSync("pidof $OWN_PACKAGE:privagpt_user_service", 1500)
             if (res.first == 0 && res.second.isNotBlank()) {
                 res.second.split(Regex("\\s+"))
                     .mapNotNull { it.trim().toIntOrNull() }
@@ -266,25 +267,29 @@ class PrivaUserService : IPrivaUserService.Stub {
 
     override fun dumpUiXml(): String {
         val outPath = "/data/local/tmp/privagpt_ui_dump.xml"
-        val res = execSync("uiautomator dump --compressed $outPath", 5000)
-        if (res.first != 0) {
-            // Fallback without --compressed on some ROMs
-            execSync("uiautomator dump $outPath", 5000)
-        }
-        val file = File(outPath)
-        return if (file.exists() && file.canRead()) {
-            runCatching { file.readText() }.getOrDefault("")
-        } else {
-            execSync("cat $outPath", 3000).second
+        return try {
+            val res = execSync("uiautomator dump --compressed $outPath", 5000)
+            if (res.first != 0) {
+                // Fallback without --compressed on some ROMs
+                execSync("uiautomator dump $outPath", 5000)
+            }
+            val file = File(outPath)
+            if (file.exists() && file.canRead()) {
+                runCatching { file.readText() }.getOrDefault("")
+            } else {
+                execSync("cat $outPath", 3000).second
+            }
+        } finally {
+            runCatching { File(outPath).delete() }
+            execSync("rm -f /data/local/tmp/privagpt_ui_dump.xml", 1500)
         }
     }
 
     override fun captureScreenToFile(outputPath: String?): String {
-        val target = outputPath?.trim().orEmpty()
-        if (target.isBlank() || !target.startsWith("/")) return "ERROR: invalid path"
-        val quoted = "'" + target.replace("'", "'\\''") + "'"
+        val canonical = resolveAllowedCapturePath(outputPath) ?: return "ERROR: invalid path"
+        val quoted = "'" + canonical.replace("'", "'\\''") + "'"
         val res = execSync("screencap -p $quoted", 5000)
-        return if (res.first == 0) target else "ERROR: ${res.second}"
+        return if (res.first == 0) canonical else "ERROR: ${res.second}"
     }
 
     override fun runShellCommand(command: String?, timeoutMs: Int): String {
@@ -306,44 +311,23 @@ class PrivaUserService : IPrivaUserService.Stub {
         return PROTECTED_PREFIXES.any { lower == it || lower.startsWith(it) }
     }
 
-    private fun isDangerousCommand(cmd: String): Boolean {
-        val lower = cmd.lowercase(Locale.ROOT)
-        if (lower.contains("com.hihonor") || lower.contains("com.huawei")) {
-            if (lower.contains("disable") || lower.contains("uninstall") || lower.contains("force-stop") || lower.contains("clear")) {
-                return true
-            }
-        }
-        return BLOCKED_CMD_PATTERNS.any { lower.contains(it) }
-    }
-
-    private fun execSync(command: String, timeoutMs: Int): Pair<Int, String> {
-        return runCatching {
-            val process = ProcessBuilder("sh", "-c", command)
-                .redirectErrorStream(true)
-                .start()
-            val finished = process.waitFor(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
-            if (!finished) {
-                process.destroyForcibly()
-                return -1 to "Command timed out after ${timeoutMs}ms"
-            }
-            val out = process.inputStream.bufferedReader().use { it.readText() }.trim()
-            process.exitValue() to out
-        }.getOrElse { err ->
-            -1 to (err.message ?: "Execution failure")
-        }
-    }
+    private fun execSync(command: String, timeoutMs: Int): Pair<Int, String> =
+        execProcess(ProcessBuilder("sh", "-c", command), timeoutMs)
 
     companion object {
         private const val TAG = "PrivaUserService"
-        private const val OWN_PACKAGE = "com.privagpt.mobile"
+        private val OWN_PACKAGE = BuildConfig.APPLICATION_ID
         private const val INJECT_MODE_ASYNC = 0
         private const val INJECT_MODE_WAIT_FOR_FINISH = 2
+        internal const val MAX_STDOUT_CHARS = 512 * 1024
 
         private val SAFE_PKG_REGEX = Regex("^[A-Za-z0-9_.]+$")
         private val SAFE_SETTING_KEY_REGEX = Regex("^[A-Za-z0-9_.-]+$")
         private val ALLOWED_SETTING_TABLES = setOf("system", "secure", "global")
 
         private val PROTECTED_PREFIXES = listOf(
+            OWN_PACKAGE.lowercase(Locale.ROOT),
+            "com.privagpt.mobile",
             "com.hihonor.",
             "com.huawei.",
             "com.android.systemui",
@@ -352,7 +336,7 @@ class PrivaUserService : IPrivaUserService.Stub {
             "com.android.providers.",
             "android",
             "moe.shizuku.privileged.api"
-        )
+        ).distinct()
 
         private val BLOCKED_CMD_PATTERNS = listOf(
             "rm -rf /",
@@ -360,8 +344,103 @@ class PrivaUserService : IPrivaUserService.Stub {
             "rm -rf /data",
             "pm uninstall",
             "pm disable",
+            "pm clear",
+            "cmd package uninstall",
+            "cmd package disable",
+            "cmd package clear",
+            "dd if=",
+            "mkfs",
+            "mount ",
             "reboot",
             "svc power shutdown"
         )
+
+        private val PROTECTED_RM_ROOTS = setOf("/", "/data", "/system", "/sdcard", "/storage")
+
+        internal fun resolveAllowedCapturePath(outputPath: String?): String? {
+            val target = outputPath?.trim().orEmpty()
+            if (target.isBlank() || !target.startsWith("/")) return null
+            if (target.split('/').any { it == ".." }) return null
+            val canonical = runCatching { File(target).canonicalPath }.getOrNull() ?: return null
+            val allowedPrefixes = listOf(
+                "/data/local/tmp/privagpt_",
+                "/sdcard/Android/data/$OWN_PACKAGE/cache/",
+                "/storage/emulated/0/Android/data/$OWN_PACKAGE/cache/"
+            )
+            val lowerCanonical = canonical.lowercase(Locale.ROOT)
+            val allowedExt = lowerCanonical.endsWith(".png") || lowerCanonical.endsWith(".jpg")
+            if (!allowedExt || allowedPrefixes.none { canonical.startsWith(it) }) return null
+            return canonical
+        }
+
+        internal fun isDangerousCommand(cmd: String): Boolean {
+            val normalized = cmd.lowercase(Locale.ROOT).replace(Regex("\\s+"), " ").trim()
+            if (normalized.contains("com.hihonor") || normalized.contains("com.huawei")) {
+                if (normalized.contains("disable") || normalized.contains("uninstall") ||
+                    normalized.contains("force-stop") || normalized.contains("clear")
+                ) {
+                    return true
+                }
+            }
+            if (BLOCKED_CMD_PATTERNS.any { normalized.contains(it) }) return true
+            return containsDangerousRm(normalized)
+        }
+
+        private fun containsDangerousRm(normalized: String): Boolean {
+            return normalized.split(Regex("""[;&|\n()]+""")).any { segment ->
+                val tokens = segment.trim().split(' ').filter { it.isNotEmpty() }
+                if (tokens.isEmpty()) return@any false
+                val cmdIndex = when {
+                    tokens[0] == "rm" || tokens[0].endsWith("/rm") -> 0
+                    tokens.size >= 2 && (tokens[0] == "busybox" || tokens[0] == "toybox") && tokens[1] == "rm" -> 1
+                    else -> return@any false
+                }
+                tokens.drop(cmdIndex + 1).any { rawArg ->
+                    val arg = rawArg.trim('\'', '"')
+                    if (arg.startsWith("-")) {
+                        false
+                    } else {
+                        PROTECTED_RM_ROOTS.any { root ->
+                            arg == root || (root != "/" && arg.startsWith("$root/"))
+                        }
+                    }
+                }
+            }
+        }
+
+        internal fun execProcess(
+            builder: ProcessBuilder,
+            timeoutMs: Int,
+            maxStdoutChars: Int = MAX_STDOUT_CHARS
+        ): Pair<Int, String> = runCatching {
+            val process = builder
+                .redirectErrorStream(true)
+                .start()
+            runCatching { process.outputStream.close() }
+            val buffer = StringBuilder()
+            val reader = Thread({
+                runCatching {
+                    process.inputStream.bufferedReader().use { br ->
+                        val chunk = CharArray(4096)
+                        while (true) {
+                            val n = br.read(chunk)
+                            if (n < 0) break
+                            if (buffer.length < maxStdoutChars) {
+                                buffer.append(chunk, 0, minOf(n, maxStdoutChars - buffer.length))
+                            }
+                        }
+                    }
+                }
+            }, "PrivaShellDrain").apply { isDaemon = true; start() }
+
+            val finished = process.waitFor(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
+            if (!finished) {
+                process.destroyForcibly()
+                reader.join(300)
+                return -1 to "Command timed out after ${timeoutMs}ms"
+            }
+            reader.join(1000)
+            process.exitValue() to buffer.toString().trim()
+        }.getOrElse { err -> -1 to (err.message ?: "Execution failure") }
     }
 }

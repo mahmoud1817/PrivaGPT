@@ -7,8 +7,11 @@ import com.privagpt.mobile.ai.common.ToolCallRequest
 import com.privagpt.mobile.ai.local.LocalModelManager
 import com.privagpt.mobile.ai.orchestrator.AgentLoopEvent
 import com.privagpt.mobile.ai.orchestrator.PrivaAgentOrchestrator
+import com.privagpt.mobile.ai.provider.ProviderErrorClassifier
 import com.privagpt.mobile.ai.rag.HybridRagStore
 import com.privagpt.mobile.core.hardware.HardwareProfile
+import com.privagpt.mobile.core.hardware.PreferredAiMode
+import com.privagpt.mobile.core.privacy.PrivacyFirewall
 import com.privagpt.mobile.core.safety.AgentExecutionMonitor
 import com.privagpt.mobile.core.safety.ToolApproval
 import com.privagpt.mobile.core.safety.ToolApprovalQueue
@@ -22,6 +25,7 @@ import com.privagpt.mobile.shizuku.ShizukuExecutor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
@@ -35,6 +39,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeout
 import java.util.concurrent.atomic.AtomicLong
 
 data class AgentChatEntry(
@@ -290,72 +295,83 @@ class AgentController(
         }
     }
 
-    fun runSelfDiagnostics() {
+    fun runSelfDiagnostics() = synchronized(runLock) {
+        if (_isAgentBusy.value || actionJobs.isNotEmpty()) return@synchronized
+        activePromptJob?.cancel()
+        approvals.cancelPending()
+        val myRunId = ++agentRunSeq
+        _isAgentBusy.value = true
+
         val userId = entryIdSeq.getAndIncrement()
         val assistantId = entryIdSeq.getAndIncrement()
         _chatEntries.update {
             it + AgentChatEntry(userId, "USER", "Run Self-Diagnostics") +
                 AgentChatEntry(assistantId, "PRIVA", "Running system diagnostics...")
         }
-        scope.launch {
-            val profile = refreshHardwareProfile()
-            val accReady = PrivaAccessibilityService.isConnected.value
-            val shizuku = shizukuExecutor.state.value
-            val localState = modelManager.state.value
-            val ragCount = runCatching { ragStore.documentsFlow.first().size }.getOrDefault(0)
+        activePromptJob = scope.launch {
+            try {
+                currentCoroutineContext().ensureActive()
+                val profile = refreshHardwareProfile()
+                val accReady = PrivaAccessibilityService.isConnected.value
+                val shizuku = shizukuExecutor.state.value
+                val localState = modelManager.state.value
+                val ragCount = runCatching { ragStore.documentsFlow.first().size }.getOrDefault(0)
 
-            val apiStatus = if (keyStore.apiKey.isBlank() &&
-                !keyStore.apiBaseUrl.contains("127.0.0.1") &&
-                !keyStore.apiBaseUrl.contains("localhost") &&
-                !keyStore.apiBaseUrl.contains("192.168.")
-            ) {
-                "Not configured (API key empty)"
-            } else {
-                val t0 = System.currentTimeMillis()
-                val errSb = StringBuilder()
-                val okSb = StringBuilder()
-                try {
-                    cloudClient.streamChat(
-                        baseUrl = keyStore.apiBaseUrl,
-                        apiKey = keyStore.apiKey,
-                        model = keyStore.apiModel,
-                        systemPrompt = "Reply concisely.",
-                        userPrompt = "Reply with OK"
-                    ).collect { ev ->
-                        when (ev) {
-                            is AiStreamEvent.Token -> okSb.append(ev.delta)
-                            is AiStreamEvent.Completed -> if (ev.fullText.isNotBlank()) {
-                                okSb.clear()
-                                okSb.append(ev.fullText)
+                val isLocalOffline = keyStore.activeAiMode == PreferredAiMode.LOCAL_GGUF || PrivacyFirewall.isBlocked()
+                val apiStatus = when {
+                    isLocalOffline -> "Skipped (Local Offline / Local-only mode active)"
+                    keyStore.apiKey.isBlank() && !ProviderErrorClassifier.isLocalOrLanUrl(keyStore.apiBaseUrl) ->
+                        "Not configured (API key empty)"
+                    else -> {
+                        val t0 = System.currentTimeMillis()
+                        try {
+                            val cloudProvider = orchestrator.activeProvider(PreferredAiMode.CLOUD_OPENAI)
+                            val health = withTimeout(15_000L) { cloudProvider.testConnection(profile) }
+                            val dt = health.latencyMs.takeIf { it > 0L } ?: (System.currentTimeMillis() - t0)
+                            if (health.ok) {
+                                "OK (${dt}ms, model=${keyStore.apiModel}): ${health.message.trim().take(60)}"
+                            } else {
+                                "FAIL (${dt}ms): ${health.message}"
                             }
-                            is AiStreamEvent.Error -> errSb.append(ev.message)
-                            is AiStreamEvent.ToolCallsDetected -> Unit
+                        } catch (_: TimeoutCancellationException) {
+                            "FAIL (${System.currentTimeMillis() - t0}ms): Timed out after 15s"
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (t: Throwable) {
+                            "FAIL (${System.currentTimeMillis() - t0}ms): ${t.message ?: t.javaClass.simpleName}"
                         }
                     }
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (t: Throwable) {
-                    errSb.append(t.message ?: t.javaClass.simpleName)
                 }
-                val dt = System.currentTimeMillis() - t0
-                if (errSb.isNotEmpty()) {
-                    "FAIL (${dt}ms): $errSb"
-                } else {
-                    "OK (${dt}ms, model=${keyStore.apiModel}): ${okSb.toString().trim().take(40)}"
-                }
-            }
 
-            val report = buildString {
-                appendLine("=== PrivaGPT Self-Diagnostics ===")
-                appendLine("1. Active Mode: ${keyStore.activeAiMode.title}")
-                appendLine("2. Accessibility Service: ${if (accReady) "CONNECTED (<5ms UI tree)" else "DISCONNECTED (Enable in Settings)"}")
-                appendLine("3. Shizuku Fallback: ${if (shizuku.userServiceBound) "BOUND uid=${shizuku.serviceUid}" else "Not bound"}")
-                appendLine("4. Local GGUF: ${localState.discoveredModels.size} found | ${localState.statusNote}")
-                appendLine("5. Files Store: $ragCount indexed documents")
-                appendLine("6. Cloud API (${keyStore.apiBaseUrl.trim()}): $apiStatus")
-                append("Hardware Tier: ${profile.tier.displayName} (${profile.totalRamMb} MB RAM)")
+                if (agentRunSeq != myRunId) return@launch
+                val report = buildString {
+                    appendLine("=== PrivaGPT Self-Diagnostics ===")
+                    appendLine("1. Active Mode: ${keyStore.activeAiMode.title}")
+                    appendLine("2. Accessibility Service: ${if (accReady) "CONNECTED (<5ms UI tree)" else "DISCONNECTED (Enable in Settings)"}")
+                    appendLine("3. Shizuku Fallback: ${if (shizuku.userServiceBound) "BOUND uid=${shizuku.serviceUid}" else "Not bound"}")
+                    appendLine("4. Local GGUF: ${localState.discoveredModels.size} found | ${localState.statusNote}")
+                    appendLine("5. Files Store: $ragCount indexed documents")
+                    if (isLocalOffline) {
+                        appendLine("6. Cloud API: $apiStatus")
+                    } else {
+                        appendLine("6. Cloud API (${keyStore.apiBaseUrl.trim()}): $apiStatus")
+                    }
+                    append("Hardware Tier: ${profile.tier.displayName} (${profile.totalRamMb} MB RAM)")
+                }
+                updateAssistantEntry(assistantId, report)
+            } catch (ce: CancellationException) {
+                if (agentRunSeq == myRunId) {
+                    updateAssistantEntry(assistantId, "Self-diagnostics cancelled.")
+                }
+                throw ce
+            } finally {
+                synchronized(runLock) {
+                    if (agentRunSeq == myRunId) {
+                        activePromptJob = null
+                        _isAgentBusy.value = false
+                    }
+                }
             }
-            updateAssistantEntry(assistantId, report)
         }
     }
 

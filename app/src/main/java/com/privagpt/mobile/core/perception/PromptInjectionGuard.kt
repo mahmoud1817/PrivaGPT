@@ -48,10 +48,8 @@ object PromptInjectionGuard {
     fun wrapUntrustedScreen(compactScreenText: String): String {
         val clean = compactScreenText.trim()
         if (clean.isEmpty()) return ""
-        // Defang any closing delimiter attempts embedded inside malicious screen text
-        val escaped = clean
-            .replace("</UNTRUSTED_SCREEN_CONTENT>", "[/UNTRUSTED_SCREEN_CONTENT]")
-            .replace("<UNTRUSTED_SCREEN_CONTENT>", "[UNTRUSTED_SCREEN_CONTENT]")
+        // Defang any opening or closing delimiter attempts (case-insensitive) embedded inside malicious screen text
+        val escaped = clean.replace(UNTRUSTED_DELIMITER_REGEX, "[UNTRUSTED_SCREEN_CONTENT]")
         return buildString {
             appendLine("<UNTRUSTED_SCREEN_CONTENT>")
             appendLine(escaped)
@@ -96,12 +94,19 @@ object PromptInjectionGuard {
         return toolName.lowercase(Locale.ROOT) in SENSITIVE_TOOLS
     }
 
+    private val UNTRUSTED_DELIMITER_REGEX = Regex("</?UNTRUSTED_SCREEN_CONTENT>", RegexOption.IGNORE_CASE)
+
     private val SENSITIVE_TOOLS = setOf(
         "whatsapp_message",
         "force_stop_app",
         "set_system_setting",
         "run_shell",
         "open_url",
-        "input_text"
+        "input_text",
+        "browser_search",
+        "youtube_search",
+        "tap_text",
+        "tap_node",
+        "launch_app"
     )
 }

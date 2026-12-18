@@ -39,6 +39,8 @@ import com.privagpt.mobile.data.db.ChatDao
 import com.privagpt.mobile.data.db.ChatMessageEntity
 import com.privagpt.mobile.data.db.ChatSessionEntity
 import com.privagpt.mobile.data.db.PrivaDatabase
+import com.privagpt.mobile.data.db.ToolEntity
+import com.privagpt.mobile.data.db.ToolKind
 import com.privagpt.mobile.ai.provider.HybridRouteExplanation
 import com.privagpt.mobile.domain.tools.ToolRegistryRepository
 import com.privagpt.mobile.features.websearch.WebSearchEngine
@@ -490,6 +492,12 @@ class ChatController(
             var dispatchedMemoryFingerprint: String? = null
             val isActionPrompt = document == null && (launchOnly != null ||
                 (imageUri == null && !attachScreen && !attachWeb && ActionIntentClassifier.looksLikeActionRequest(prompt)))
+            val requestRoleAtStart = if (imageUri != null) ModelRole.VISION else if (isActionPrompt) ModelRole.TOOL_PLANNING else null
+            val pinnedCloudModelAtStart = (
+                requestRoleAtStart?.let { keyStore.cloudModelForRole(it, approvedVisionBaseUrl ?: endpointAtStart) }
+                    ?.ifBlank { null }
+                    ?: keyStore.apiModel
+                ).trim().takeIf { activeMode != PreferredAiMode.LOCAL_GGUF && it.isNotBlank() }
             // Explicit OS launch (or a refused handoff) is not a cloud conversation turn.
             val storedModeLabel = if (launchOnly == null) activeMode.title else "Local · App launcher"
             val includeHistory = document == null && launchOnly == null && includeConversationHistory && imageUri == null
@@ -891,8 +899,9 @@ class ChatController(
                     preserveExplicitHistory = true,
                     screenshotFile = attachmentFile,
                     modeOverride = if (imageUri != null) PreferredAiMode.CLOUD_OPENAI else activeMode,
-                    modelRole = if (imageUri != null) ModelRole.VISION else if (isActionPrompt) ModelRole.TOOL_PLANNING else null,
+                    modelRole = requestRoleAtStart,
                     expectedCloudBaseUrl = (approvedVisionBaseUrl ?: endpointAtStart.takeIf { activeMode != PreferredAiMode.LOCAL_GGUF }).takeIf { localMemory == null },
+                    expectedCloudModel = pinnedCloudModelAtStart.takeIf { localMemory == null },
                     chatMemory = localMemory,
                     onBackendSelected = { backendSelected.compareAndSet(null, it) },
                     onHybridRouteDecided = { outcome ->
@@ -943,8 +952,11 @@ class ChatController(
                                 val execNotes = mutableListOf<String>()
                                 for (call in ev.toolCalls) {
                                     val reg = toolRepository.findByName(call.tool)
-                                    val needsConfirm = !keyStore.autoExecuteSafeTools ||
-                                        reg == null || reg.requiresConfirmation || call.tool == "whatsapp_message"
+                                    val needsConfirm = chatToolNeedsConfirmation(
+                                        autoExecuteSafeTools = keyStore.autoExecuteSafeTools,
+                                        toolName = call.tool,
+                                        registered = reg
+                                    )
                                     if (needsConfirm && reg != null && reg.enabled) {
                                         proposedApprovals += call to AppLocale.pick(
                                             "تأكيد '${call.tool}' قبل التنفيذ.",
@@ -1206,6 +1218,7 @@ class ChatController(
         if (confirmed != null && confirmed.sessionId != sessionId) return
         val checkpoint = chatSavedState.retryFor(sessionId)
         val endpoint = keyStore.apiBaseUrl.trim().trimEnd('/')
+        val pinnedCloudModel = keyStore.apiModel.trim().takeIf { it.isNotBlank() }
         stopChatGeneration()
         val run = ++chatRunSeq
         _isChatStreaming.value = true
@@ -1322,6 +1335,7 @@ class ChatController(
                     rollingContext = requestHistory.rolling?.let { LocalChatContext(listOf(it)) },
                     resetContextBeforeRun = true, preserveExplicitHistory = true,
                     expectedCloudBaseUrl = endpoint.takeIf { checkpoint.backendMode == PreferredAiMode.CLOUD_OPENAI },
+                    expectedCloudModel = pinnedCloudModel.takeIf { checkpoint.backendMode == PreferredAiMode.CLOUD_OPENAI },
                     requiredHybridBackend = checkpoint.backendMode.takeIf { mode == PreferredAiMode.HYBRID_LOCAL_CLOUD },
                     chatMemory = localMemory,
                 ).collect { event ->
@@ -1373,3 +1387,14 @@ class ChatController(
         }
     }
 }
+
+internal fun chatToolNeedsConfirmation(
+    autoExecuteSafeTools: Boolean,
+    toolName: String,
+    registered: ToolEntity?
+): Boolean = !autoExecuteSafeTools ||
+    registered == null ||
+    registered.requiresConfirmation ||
+    registered.kind == ToolKind.SHELL_TEMPLATE ||
+    registered.kind == ToolKind.INTENT_URI ||
+    toolName == "whatsapp_message"

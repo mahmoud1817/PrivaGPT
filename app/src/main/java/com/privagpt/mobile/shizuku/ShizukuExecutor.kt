@@ -8,18 +8,25 @@ import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.IBinder
+import android.os.PersistableBundle
 import android.os.SystemClock
 import android.view.KeyEvent
 import com.privagpt.mobile.BuildConfig
 import com.privagpt.mobile.core.perception.ScreenSnapshot
 import com.privagpt.mobile.core.perception.UiAutomatorXmlParser
+import com.privagpt.mobile.core.security.SecureKeyStore
 import com.privagpt.mobile.domain.tools.ShellSanitizer
 import com.privagpt.mobile.service.accessibility.PrivaAccessibilityService
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
 import java.util.Locale
@@ -45,6 +52,7 @@ data class ToolExecutionResult(
 class ShizukuExecutor(context: Context) {
 
     private val appContext = context.applicationContext
+    private val executorScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _state = MutableStateFlow(ShizukuUiState())
     val state: StateFlow<ShizukuUiState> = _state.asStateFlow()
 
@@ -63,20 +71,29 @@ class ShizukuExecutor(context: Context) {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
             val stub = IPrivaUserService.Stub.asInterface(service)
             userService = stub
-            val uid = runCatching { stub.uid }.getOrDefault(-1)
-            val appOpsOk = runCatching { stub.grantSelfAppOps(BuildConfig.APPLICATION_ID) }.getOrDefault(false)
-            val pingStart = SystemClock.elapsedRealtimeNanos()
-            runCatching { stub.pingLatencyUs() }
-            val pingMs = (SystemClock.elapsedRealtimeNanos() - pingStart) / 1_000_000.0
-
             _state.update {
                 it.copy(
                     userServiceBound = true,
-                    serviceUid = uid,
-                    lastPingMs = pingMs,
-                    appOpsAutoGranted = appOpsOk,
-                    statusMessage = "Connected (uid=$uid, ping=${String.format(java.util.Locale.US, "%.2f", pingMs)}ms)"
+                    statusMessage = "Connecting to Shizuku UserService..."
                 )
+            }
+            executorScope.launch {
+                val uid = runCatching { stub.uid }.getOrDefault(-1)
+                val appOpsOk = runCatching { stub.grantSelfAppOps(BuildConfig.APPLICATION_ID) }.getOrDefault(false)
+                val pingStart = SystemClock.elapsedRealtimeNanos()
+                runCatching { stub.pingLatencyUs() }
+                val pingMs = (SystemClock.elapsedRealtimeNanos() - pingStart) / 1_000_000.0
+                if (userService !== stub) return@launch
+
+                _state.update {
+                    it.copy(
+                        userServiceBound = true,
+                        serviceUid = uid,
+                        lastPingMs = pingMs,
+                        appOpsAutoGranted = appOpsOk,
+                        statusMessage = "Connected (uid=$uid, ping=${String.format(Locale.US, "%.2f", pingMs)}ms)"
+                    )
+                }
             }
         }
 
@@ -205,7 +222,7 @@ class ShizukuExecutor(context: Context) {
             customBlockedPackages = customBlockedPackages,
             excludeOwnApp = excludeOwnApp
         )
-        if (fastSnap != null && fastSnap.nodes.isNotEmpty()) {
+        if (fastSnap != null && (fastSnap.blockedApp || fastSnap.nodes.isNotEmpty())) {
             return@withContext fastSnap
         }
         // Skip blocking uiautomator dump when Accessibility already confirms PrivaGPT itself is the foreground window
@@ -335,9 +352,16 @@ class ShizukuExecutor(context: Context) {
                         if (needle.isBlank()) {
                             false to "Missing text to match"
                         } else {
+                            val (_, customBlocked) = SecureKeyStore.readPrivacySettings(appContext)
                             val xml = runCatching { svc.dumpUiXml() }.getOrDefault("")
-                            val snap = UiAutomatorXmlParser.parse(xml, redactSensitive = false)
-                            if (snap.pkg == BuildConfig.APPLICATION_ID) {
+                            val snap = UiAutomatorXmlParser.parse(
+                                xml = xml,
+                                redactSensitive = true,
+                                customBlockedPackages = customBlocked
+                            )
+                            if (snap.blockedApp) {
+                                false to "Blocked: target screen is a protected app"
+                            } else if (snap.pkg == BuildConfig.APPLICATION_ID) {
                                 false to "PrivaGPT itself is still in foreground. Open the target app first or enable Accessibility Service."
                             } else {
                                 val candidate = snap.nodes
@@ -392,18 +416,42 @@ class ShizukuExecutor(context: Context) {
                     }
                     "input_text" -> {
                         val txt = args["text"].orEmpty()
-                        var ok = svc.inputText(txt)
-                        if (!ok && txt.isNotEmpty()) {
-                            // App-process clipboard + Shizuku KEYCODE_PASTE fallback for non-ASCII / Arabic
-                            withContext(Dispatchers.Main) {
-                                runCatching {
-                                    val cm = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    cm.setPrimaryClip(ClipData.newPlainText("privagpt", txt))
+                        val (_, customBlocked) = SecureKeyStore.readPrivacySettings(appContext)
+                        if (captureFreshUiSnapshot(
+                                redactSensitive = true,
+                                customBlockedPackages = customBlocked,
+                                excludeOwnApp = true
+                            )?.blockedApp == true
+                        ) {
+                            false to "Blocked: target screen is a protected app"
+                        } else {
+                            var ok = svc.inputText(txt)
+                            if (!ok && txt.isNotEmpty()) {
+                                // App-process clipboard + Shizuku KEYCODE_PASTE fallback for non-ASCII / Arabic
+                                withContext(Dispatchers.Main) {
+                                    runCatching {
+                                        val cm = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        val clip = ClipData.newPlainText("privagpt", txt).apply {
+                                            description.extras = PersistableBundle().apply {
+                                                putBoolean("android.content.extra.IS_SENSITIVE", true)
+                                            }
+                                        }
+                                        cm.setPrimaryClip(clip)
+                                    }
+                                }
+                                ok = svc.pressKey(KeyEvent.KEYCODE_PASTE)
+                                delay(400L)
+                                withContext(Dispatchers.Main) {
+                                    runCatching {
+                                        val cm = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                                            cm.clearPrimaryClip()
+                                        }
+                                    }
                                 }
                             }
-                            ok = svc.pressKey(KeyEvent.KEYCODE_PASTE)
+                            ok to if (ok) "Typed '${txt.take(40)}'" else "Text input failed (tap an input field first)"
                         }
-                        ok to if (ok) "Typed '${txt.take(40)}'" else "Text input failed (tap an input field first)"
                     }
                     "scroll" -> {
                         val dir = args["direction"].orEmpty().trim().lowercase(Locale.ROOT).ifBlank { "down" }
@@ -540,6 +588,7 @@ class ShizukuExecutor(context: Context) {
     }.getOrDefault(false)
 
     fun dispose() {
+        executorScope.cancel()
         Shizuku.removeBinderReceivedListener(binderReceivedListener)
         Shizuku.removeBinderDeadListener(binderDeadListener)
         Shizuku.removeRequestPermissionResultListener(permissionResultListener)

@@ -25,6 +25,11 @@ class HandoffAndRedirectPolicyTest {
         }
     }
 
+    @Test fun builtinRunShellRequiresExternalHandoffUnderLocalOnly() {
+        assertTrue(toolRequiresExternalHandoff("run_shell", ToolKind.BUILTIN))
+        assertTrue(toolRequiresExternalHandoff("RUN_SHELL", ToolKind.BUILTIN))
+    }
+
     // Two synthetic loopback HTTP responders, never a public host/model/provider.
     @Test fun logsBothActualDownloadOriginsWithoutPathsOrQueries() {
         val pool = Executors.newFixedThreadPool(2)

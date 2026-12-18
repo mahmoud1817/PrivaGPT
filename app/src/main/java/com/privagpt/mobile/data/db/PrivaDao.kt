@@ -210,6 +210,15 @@ interface AuditDao {
     @Insert
     suspend fun insert(log: AuditLogEntity)
 
+    @Query("DELETE FROM audit_logs WHERE id NOT IN (SELECT id FROM audit_logs ORDER BY ts DESC, id DESC LIMIT :keepCount)")
+    suspend fun trimToLatest(keepCount: Int = 500)
+
+    @Transaction
+    suspend fun appendBounded(log: AuditLogEntity, keepCount: Int = 500) {
+        insert(log)
+        trimToLatest(keepCount)
+    }
+
     @Query("DELETE FROM audit_logs")
     suspend fun clear()
 }
