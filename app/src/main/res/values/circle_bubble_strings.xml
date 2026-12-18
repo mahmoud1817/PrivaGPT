@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="circle_bubble_show">Show Circle Search bubble</string>
+    <string name="circle_bubble_start">Start Circle Search selection</string>
+</resources>

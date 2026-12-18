@@ -1,0 +1,527 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+
+    <queries>
+        <package android:name="com.openai.chatgpt" />
+        <package android:name="com.anthropic.claude" />
+        <package android:name="com.google.android.apps.bard" />
+        <package android:name="com.google.android.apps.translate" />
+        <package android:name="com.deepseek.chat" />
+        <package android:name="moe.shizuku.privileged.api" />
+        <package android:name="com.whatsapp" />
+        <package android:name="com.whatsapp.w4b" />
+        <package android:name="com.google.android.youtube" />
+        <package android:name="com.android.chrome" />
+        <package android:name="com.google.android.googlequicksearchbox" />
+        <package android:name="com.microsoft.bing" />
+        <package android:name="com.google.ar.lens" />
+
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SEARCH" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SEND" />
+            <data android:mimeType="text/plain" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+    </queries>
+
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+
+    <application
+        android:name=".PrivaGptApplication"
+        android:allowBackup="false"
+        android:networkSecurityConfig="@xml/priva_network_security"
+        android:fullBackupContent="@xml/priva_backup_rules"
+        android:dataExtractionRules="@xml/priva_data_extraction_rules"
+        android:localeConfig="@xml/interface_locales"
+        android:enableOnBackInvokedCallback="true"
+        android:icon="@mipmap/ic_launcher"
+        android:label="${privaAppLabel}"
+        android:largeHeap="true"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.PrivaGPT"
+        tools:targetApi="35">
+
+        <uses-native-library android:name="libcdsprpc.so" android:required="false" />
+        <uses-native-library android:name="libvndksupport.so" android:required="false" />
+
+        <service
+            android:name=".ai.local.LiteRtNpuService"
+            android:exported="false"
+            android:process=":litert_npu" />
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
+        </activity>
+
+        <!-- Default System Assistant Floating Bottom-Sheet Overlay -->
+        <activity
+            android:name=".features.assistanttrigger.AssistantPopupActivity"
+            android:exported="true"
+            android:label="@string/assistant_tile_label"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:taskAffinity=""
+            android:theme="@style/Theme.PrivaGPT.Translucent"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <action android:name="android.intent.action.VOICE_COMMAND" />
+                <action android:name="android.intent.action.SEARCH_LONG_PRESS" />
+                <action android:name="android.intent.action.WEB_SEARCH" />
+                <action android:name="com.privagpt.mobile.ACTION_VOICE_ASSISTANT" />
+                <action android:name="com.privagpt.mobile.ACTION_GEMINI_SCREEN" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <!-- Explicit app-owned assistant launches remain available when system triggers are paused. -->
+        <activity-alias
+            android:name=".features.assistanttrigger.AssistantPopupActivityManual"
+            android:targetActivity=".features.assistanttrigger.AssistantPopupActivity"
+            android:exported="false" />
+
+        <!-- Standalone Super Tools Hub & Widget Launch Host -->
+        <activity
+            android:name=".features.superhub.SuperToolActivity"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- System-wide text selection toolbar integration ("PrivaGPT AI") -->
+        <activity
+            android:name=".features.writing.ProcessTextActivity"
+            android:exported="true"
+            android:label="@string/process_text_label"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.PrivaGPT.Translucent"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+
+        <!-- Contextual Screen AI Portal -->
+        <activity
+            android:name=".features.screenportal.ScreenPortalActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:taskAffinity=""
+            android:theme="@style/Theme.PrivaGPT.Translucent"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- Smart Portal: native text selection and text or image share targets -->
+        <activity
+            android:name=".features.magicportal.MagicPortalActivity"
+            android:exported="true"
+            android:label="@string/smart_portal_label"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.PrivaGPT.Translucent"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/*" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+        </activity>
+
+        <!-- Direct System Image Share Target -> AI Photo Studio & Touch-Redact -->
+        <activity
+            android:name=".features.photostudio.PhotoStudioActivity"
+            android:exported="true"
+            android:label="PrivaGPT Photo Studio"
+            android:excludeFromRecents="true"
+            android:taskAffinity="">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+        </activity>
+
+        <!-- Single-session MediaProjection consent helper (Android 14+ compliant) -->
+        <activity
+            android:name=".features.livesub.MediaProjectionConsentActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.PrivaGPT.Translucent" />
+
+        <!-- Single-session MediaProjection consent helper for zero-Accessibility Screen Translate -->
+        <activity
+            android:name=".features.screentranslate.ScreenTranslateConsentActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.PrivaGPT.Translucent" />
+
+        <!-- Native System Assistant (:core lean process) -->
+        <service
+            android:name=".service.assistant.PrivaVoiceInteractionService"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_VOICE_INTERACTION"
+            android:process=":core">
+            <meta-data
+                android:name="android.voice_interaction"
+                android:resource="@xml/voice_interaction_service" />
+            <intent-filter>
+                <action android:name="android.service.voice.VoiceInteractionService" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".service.assistant.PrivaVoiceInteractionSessionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION"
+            android:process=":core" />
+
+        <service
+            android:name=".service.assistant.PrivaRecognitionService"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_VOICE_INTERACTION"
+            android:process=":core">
+            <intent-filter>
+                <action android:name="android.speech.RecognitionService" />
+            </intent-filter>
+        </service>
+
+        <!-- Quick Settings Tile fallback for MagicOS / Chinese ROMs -->
+        <service
+            android:name=".service.assistant.PrivaQuickTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_launcher_foreground"
+            android:label="@string/quick_tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <!-- Quick Settings Tile for Floating Voice Assistant Popup -->
+        <service
+            android:name=".features.assistanttrigger.VoiceAssistantTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_launcher_foreground"
+            android:label="@string/assistant_tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <activity
+            android:name=".features.circlesearch.CircleSearchEntryActivity"
+            android:exported="false"
+            android:noHistory="true"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.NoDisplay" />
+
+        <!-- Quick Settings Tile for Circle to Search -->
+        <service
+            android:name=".features.circlesearch.CircleSearchTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_launcher_foreground"
+            android:label="@string/circle_tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <!-- Circle to Search Floating Canvas Overlay -->
+        <service
+            android:name=".features.circlesearch.CircleToSearchOverlayService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Circle to Search floating screen lasso selector" />
+        </service>
+
+        <!-- Fast Native Accessibility Screen Reader & UI Automation -->
+        <service
+            android:name=".service.accessibility.PrivaAccessibilityService"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
+
+        <!-- Floating Portal Overlay -->
+        <service
+            android:name=".service.overlay.FloatingAssistantOverlayService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Floating OS AI Screen Portal" />
+        </service>
+
+        <!-- Explicitly started microphone session while the visible assistant is open. -->
+        <service
+            android:name=".features.assistanttrigger.LiveVoiceAssistantService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+
+        <!-- AI Live Subtitles & Real-Time Media/Mic Translator -->
+        <service
+            android:name=".features.livesub.LiveSubtitleService"
+            android:exported="false"
+            android:foregroundServiceType="microphone|mediaProjection|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Real-time on-screen floating media subtitles overlay" />
+        </service>
+
+        <!-- Text-only floating interpretation; never records active calls -->
+        <service
+            android:name=".features.calltranslate.CallInterpreterService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Text-only floating interpreter" />
+        </service>
+
+        <!-- Floating Screen Translate Overlay (Accessibility + Shizuku + MediaProjection OCR) -->
+        <service
+            android:name=".features.screentranslate.ScreenTranslateOverlayService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Floating screen translator over external apps" />
+        </service>
+
+        <!-- Smart Notifications Priority Shield & Digest Listener -->
+        <service
+            android:name=".features.smartnotif.PrivaNotificationListenerService"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:enabled="true"
+            android:exported="true"
+            android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
+        <provider
+            android:name=".features.circlesearch.CircleCropFileProvider"
+            android:authorities="${applicationId}.circlecrop"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/circle_crop_paths" />
+        </provider>
+
+        <!-- Home Screen Widgets -->
+        <receiver
+            android:name=".features.widgets.PrivaSearchBarWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_search_bar_desc">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_search_bar_info" />
+        </receiver>
+
+        <receiver
+            android:name=".features.widgets.PrivaCommandDeckWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_command_deck_desc">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_command_deck_info" />
+        </receiver>
+
+        <receiver
+            android:name=".features.widgets.PrivaSystemPulseWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_system_pulse_desc">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_system_pulse_info" />
+        </receiver>
+
+        <receiver
+            android:name=".features.widgets.PrivaQuickNoteWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_quick_note_desc">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_quick_note_info" />
+        </receiver>
+
+        <receiver
+            android:name=".features.widgets.PrivaDailyBriefWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_daily_brief_desc">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_daily_brief_info" />
+        </receiver>
+
+        <receiver
+            android:name=".features.widgets.PrivaAudioScenarioWidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_scenario_audio">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_scenario_audio_info" />
+        </receiver>
+
+        <receiver
+            android:name=".features.widgets.PrivaStudyScenarioWidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_scenario_study">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_scenario_study_info" />
+        </receiver>
+
+        <receiver
+            android:name=".features.widgets.PrivaDocumentsScenarioWidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_scenario_documents">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_scenario_documents_info" />
+        </receiver>
+
+        <receiver
+            android:name=".features.directchat.WhatsAppScheduleReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".features.taskplanner.DelayedOpenReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
+        <service
+            android:name=".features.keyboardtranslate.TranslationKeyboardService"
+            android:exported="true"
+            android:label="@string/translation_keyboard_label"
+            android:permission="android.permission.BIND_INPUT_METHOD">
+            <intent-filter>
+                <action android:name="android.view.InputMethod" />
+            </intent-filter>
+            <meta-data
+                android:name="android.view.im"
+                android:resource="@xml/translation_keyboard_ime" />
+        </service>
+
+        <activity
+            android:name=".features.incall.InAppCallActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+    </application>
+
+</manifest>

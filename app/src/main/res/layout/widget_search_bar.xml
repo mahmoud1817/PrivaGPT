@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_bg_card"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:padding="10dp">
+
+    <TextView
+        android:id="@+id/btn_ask_bar"
+        android:contentDescription="@string/app_name"
+        android:layout_width="0dp"
+        android:layout_height="38dp"
+        android:layout_marginEnd="6dp"
+        android:layout_weight="1"
+        android:background="@drawable/widget_pill_btn"
+        android:ellipsize="end"
+        android:gravity="center_vertical"
+        android:maxLines="1"
+        android:paddingStart="12dp"
+        android:paddingEnd="10dp"
+        android:text="@string/widget_search_ask"
+        android:textColor="#E5EDF7"
+        android:textSize="13sp"
+        android:textStyle="bold" />
+
+    <ImageView
+        android:id="@+id/btn_voice"
+        android:contentDescription="@string/voice_title"
+        android:layout_width="38dp"
+        android:layout_height="38dp"
+        android:layout_marginEnd="4dp"
+        android:background="@drawable/widget_accent_btn"
+        android:src="@drawable/widget_symbol_voice"
+        android:scaleType="centerInside"
+        android:padding="8dp" />
+
+    <ImageView
+        android:id="@+id/btn_circle"
+        android:contentDescription="@string/circle_tile_label"
+        android:layout_width="38dp"
+        android:layout_height="38dp"
+        android:layout_marginEnd="4dp"
+        android:background="@drawable/widget_pill_btn"
+        android:src="@drawable/widget_symbol_circle"
+        android:scaleType="centerInside"
+        android:padding="8dp" />
+
+    <ImageView
+        android:id="@+id/btn_translate"
+        android:contentDescription="@string/translate_title"
+        android:layout_width="38dp"
+        android:layout_height="38dp"
+        android:layout_marginEnd="4dp"
+        android:background="@drawable/widget_pill_btn"
+        android:src="@drawable/widget_symbol_translate"
+        android:scaleType="centerInside"
+        android:padding="8dp" />
+
+    <ImageView
+        android:id="@+id/btn_files"
+        android:contentDescription="@string/nav_files"
+        android:layout_width="38dp"
+        android:layout_height="38dp"
+        android:background="@drawable/widget_pill_btn"
+        android:src="@drawable/widget_symbol_files"
+        android:scaleType="centerInside"
+        android:padding="8dp" />
+</LinearLayout>

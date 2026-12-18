@@ -1,0 +1,14 @@
+# Copy this Blueprint to the root of a repo containing only this server directory's contents.
+services:
+  - type: web
+    name: privagpt-call-signaling
+    runtime: node
+    plan: free
+    buildCommand: npm ci --omit=dev --ignore-scripts
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: HOST
+        value: 0.0.0.0
+      - key: NODE_VERSION
+        value: 24.22.3

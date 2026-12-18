@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="circle_bubble_show">إظهار فقاعة دائرة البحث</string>
+    <string name="circle_bubble_start">ابدأ التحديد بدائرة البحث</string>
+</resources>

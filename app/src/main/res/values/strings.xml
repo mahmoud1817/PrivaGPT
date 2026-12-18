@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PrivaGPT</string>
+    <string name="process_text_label">PrivaGPT AI</string>
+    <string name="quick_tile_label">PrivaGPT Screen</string>
+    <string name="assistant_tile_label">PrivaGPT AI</string>
+    <string name="circle_tile_label">Circle Search</string>
+    <string name="assistant_service_description">PrivaGPT Rootless OS AI Assistant</string>
+    <string name="accessibility_service_description">PrivaGPT Fast Screen Reader, Hardware Key Shortcuts &amp; Task Automation</string>
+    <string name="fgs_channel_name">PrivaGPT Active Services</string>
+    <string name="fgs_channel_desc">Persistent status for Live Subtitles, Call Interpreter, Circle Search, and Floating Portal</string>
+    <string name="widget_search_bar_desc">PrivaGPT Floating AI Search Bar (Voice, Circle Search, Screen Translate, Files)</string>
+    <string name="widget_command_deck_desc">PrivaGPT 6-Action AI Command Deck</string>
+    <string name="widget_system_pulse_desc">PrivaGPT Live RAM, Battery &amp; Engine Pulse + 1-Tap RAM Boost</string>
+    <string name="widget_quick_note_desc">PrivaGPT Quick Pinned Note &amp; Smart Clipboard Access</string>
+    <string name="widget_daily_brief_desc">PrivaGPT Smart Alerts Digest &amp; Files Summary</string>
+
+    <string name="widget_deck_title">Command deck</string>
+    <string name="widget_deck_circle">Circle Search</string>
+    <string name="widget_deck_subtitles">Subtitles</string>
+    <string name="widget_deck_translate">Translate</string>
+    <string name="widget_deck_call">Call assistant</string>
+    <string name="widget_deck_qr">QR / Wi-Fi</string>
+    <string name="widget_deck_hub">Shortcuts</string>
+    <string name="widget_brief_title">PrivaGPT daily brief</string>
+    <string name="widget_icon_refresh" translatable="false">🔄</string>
+    <string name="widget_brief_no_alerts">🔔 No new notifications</string>
+    <string name="widget_brief_files">Files are ready to search</string>
+    <string name="widget_brief_scan">Check message or link</string>
+    <string name="widget_brief_macros">Quick routines</string>
+    <string name="widget_note_title">Quick note</string>
+    <string name="widget_note_prompt">Record a voice note or open your clipboard.</string>
+    <string name="widget_note_voice">Voice note</string>
+    <string name="widget_note_clip">Clipboard</string>
+    <string name="widget_note_smart">Smart note</string>
+    <string name="widget_search_ask">Ask PrivaGPT…</string>
+    <string name="widget_icon_voice" translatable="false">🎙️</string>
+    <string name="widget_icon_circle" translatable="false">⭕</string>
+    <string name="widget_icon_translate" translatable="false">🌍</string>
+    <string name="widget_icon_files" translatable="false">📂</string>
+    <string name="widget_pulse_title">System status</string>
+    <string name="widget_pulse_refresh">Refresh</string>
+    <string name="widget_pulse_ram_pending">RAM: calculating…</string>
+    <string name="widget_pulse_ready">Battery and engine status</string>
+    <string name="widget_pulse_diagnostic">Device and network check</string>
+    <string name="widget_pulse_dashboard">Dashboard</string>
+    <string name="widget_refresh_label">Refresh</string>
+    <string name="widget_ram_reading">RAM: %1$d MB free / %2$d MB (%3$d%%)</string>
+    <string name="widget_ram_unavailable">RAM reading unavailable</string>
+    <string name="widget_battery_percent">🔋 %1$d%%</string>
+    <string name="widget_battery_unknown">🔋 Battery unavailable</string>
+    <string name="widget_battery_temperature">%1$s • %2$.1f °C</string>
+    <string name="widget_battery_with_engine">%1$s • %2$s</string>
+    <string name="widget_engine_unknown">Engine not selected</string>
+    <string name="widget_brief_alert_count">🔔 %1$d • Latest: %2$s: %3$s</string>
+    <string name="language_follow_system">Use system language</string>
+</resources>

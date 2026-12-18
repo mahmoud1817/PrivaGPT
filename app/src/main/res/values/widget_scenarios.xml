@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_scenario_audio">Audio and reading</string>
+    <string name="widget_scenario_memo">Voice memo</string>
+    <string name="widget_scenario_reader">Audio reader</string>
+    <string name="widget_scenario_ask">Ask in writing</string>
+    <string name="widget_scenario_voice">Voice assistant</string>
+    <string name="widget_scenario_study">Study and focus</string>
+    <string name="widget_scenario_focus">Focus timer</string>
+    <string name="widget_scenario_cards">Flashcards</string>
+    <string name="widget_scenario_tasks">Tasks</string>
+    <string name="widget_scenario_habits">Habits</string>
+    <string name="widget_scenario_documents">Files and documents</string>
+    <string name="widget_scenario_files">My files</string>
+    <string name="widget_scenario_pdf">PDF tools</string>
+    <string name="widget_scenario_qr">QR studio</string>
+    <string name="widget_scenario_text">Clean up text</string>
+</resources>

@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PrivaGPT</string>
+    <string name="process_text_label">مساعد PrivaGPT</string>
+    <string name="quick_tile_label">شاشة PrivaGPT</string>
+    <string name="assistant_tile_label">مساعد PrivaGPT</string>
+    <string name="circle_tile_label">البحث بالدائرة</string>
+    <string name="assistant_service_description">مساعد PrivaGPT لنظام أندرويد</string>
+    <string name="accessibility_service_description">قراءة الشاشة واختصارات الأزرار وتنفيذ المهام</string>
+    <string name="fgs_channel_name">خدمات PrivaGPT النشطة</string>
+    <string name="fgs_channel_desc">حالة الترجمة الفورية ومترجم المحادثات والبحث بالدائرة والنافذة العائمة</string>
+    <string name="widget_search_bar_desc">البحث بالصوت أو الدائرة وترجمة الشاشة والبحث في الملفات</string>
+    <string name="widget_command_deck_desc">ستة اختصارات لأوامر PrivaGPT</string>
+    <string name="widget_system_pulse_desc">حالة الذاكرة والبطارية والمحرك وإدارة الذاكرة</string>
+    <string name="widget_quick_note_desc">ملاحظة مثبّتة والوصول إلى الحافظة</string>
+    <string name="widget_daily_brief_desc">ملخّص التنبيهات والملفات</string>
+
+    <string name="widget_deck_title">لوحة الأوامر</string>
+    <string name="widget_deck_circle">البحث بالدائرة</string>
+    <string name="widget_deck_subtitles">ترجمة حية</string>
+    <string name="widget_deck_translate">ترجمة الشاشة</string>
+    <string name="widget_deck_call">مساعد المكالمات</string>
+    <string name="widget_deck_qr">رمز QR والشبكة</string>
+    <string name="widget_deck_hub">الاختصارات</string>
+    <string name="widget_brief_title">موجز PrivaGPT</string>
+    <string name="widget_brief_no_alerts">🔔 لا توجد إشعارات جديدة</string>
+    <string name="widget_brief_files">الملفات جاهزة للبحث</string>
+    <string name="widget_brief_scan">فحص رسالة أو رابط</string>
+    <string name="widget_brief_macros">المهام السريعة</string>
+    <string name="widget_note_title">ملاحظة سريعة</string>
+    <string name="widget_note_prompt">سجّل ملاحظة صوتية أو افتح الحافظة.</string>
+    <string name="widget_note_voice">تسجيل صوتي</string>
+    <string name="widget_note_clip">الحافظة</string>
+    <string name="widget_note_smart">ملاحظة ذكية</string>
+    <string name="widget_search_ask">اسأل PrivaGPT…</string>
+    <string name="widget_pulse_title">حالة النظام</string>
+    <string name="widget_pulse_refresh">تحديث</string>
+    <string name="widget_pulse_ram_pending">الذاكرة: جارٍ الحساب…</string>
+    <string name="widget_pulse_ready">حالة البطارية والمحرك</string>
+    <string name="widget_pulse_diagnostic">فحص الشبكة والهاتف</string>
+    <string name="widget_pulse_dashboard">لوحة التحكم</string>
+    <string name="widget_refresh_label">تحديث</string>
+    <string name="widget_ram_reading">الذاكرة: %1$d من %2$d ميجابايت متاحة (%3$d٪)</string>
+    <string name="widget_ram_unavailable">قراءة الذاكرة غير متاحة</string>
+    <string name="widget_battery_percent">🔋 %1$d٪</string>
+    <string name="widget_battery_unknown">🔋 قراءة البطارية غير متاحة</string>
+    <string name="widget_battery_temperature">%1$s • %2$.1f °م</string>
+    <string name="widget_battery_with_engine">%1$s • %2$s</string>
+    <string name="widget_engine_unknown">المحرك غير محدد</string>
+    <string name="widget_brief_alert_count">🔔 %1$d • الأحدث: %2$s: %3$s</string>
+    <string name="language_follow_system">اتبع لغة النظام</string>
+</resources>

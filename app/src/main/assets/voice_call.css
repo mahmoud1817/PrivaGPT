@@ -1,0 +1,23 @@
+:root{color-scheme:light dark;font-family:system-ui,sans-serif;--surface:#111d2a;--bg:#0b1420;--on:#e7f1fa;--muted:#b7cce1;--a:#83e7cd;--line:#516980;--danger:#ffc6c3}
+@media(prefers-color-scheme:light){:root{--surface:#fff;--bg:#edf4f8;--on:#112538;--muted:#405969;--a:#006655;--line:#637c91;--danger:#962b27}}
+*{box-sizing:border-box}
+body{margin:0;color:var(--on);background:var(--bg);line-height:1.55}
+main{max-width:34rem;margin:auto;padding:16px}
+h1{margin:0;font-size:1.55rem}p{margin:.45rem 0 .8rem}.muted{color:var(--muted);font-size:.92rem}
+section,details{margin-block:14px;background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:12px}
+label{display:block;margin:.3em 0}input:not([type=checkbox]){display:block;width:100%;border:1px solid var(--line);border-radius:9px;color:var(--on);background:var(--bg);padding:9px 10px;font:inherit}
+button{background:transparent;color:var(--on);border:1px solid var(--line);border-radius:10px;padding:8px 10px;font:inherit;min-height:48px;min-width:48px;font-weight:650}
+button:not(:disabled){cursor:pointer}button:disabled{opacity:.45}.primary{color:var(--a);border-color:var(--a)}.danger{color:var(--danger);border-color:var(--danger)}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-block:8px}.row button{flex:1}.status{min-height:3rem;padding:10px;background:var(--bg);border-radius:10px}
+code,input[dir=ltr]{font-family:ui-monospace,monospace}.status:focus{outline:2px solid var(--a)}
+[hidden]{display:none!important}
+input:not([type=checkbox]){min-height:48px;min-width:48px}
+summary,.stun-label{min-height:48px;min-width:48px;padding-block:10px;cursor:pointer}
+.stun-label{display:flex;align-items:center;gap:10px}
+.stun-label input{flex:none}
+button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--a);outline-offset:2px}
+.row button{flex:1 1 8rem;overflow-wrap:anywhere}
+.status,.muted{overflow-wrap:anywhere}
+.safety{padding:12px;border:1px solid var(--line);border-radius:10px;margin-block:8px}
+.safety h2{margin:0;font-size:1rem}
+#sas-code{display:block;width:max-content;margin:4px auto;color:var(--a);font:650 1.25rem ui-monospace,monospace;letter-spacing:.12em}

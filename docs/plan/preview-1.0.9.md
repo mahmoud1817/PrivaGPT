@@ -1,0 +1,9 @@
+# Preview 1.0.9 — source scope and acceptance
+
+- Private ARM64 Preview uses the existing application ID and versionCode 10. Production ID/version remain unchanged. The intended signing key is the prior Preview signer. Do not uninstall 1.0.8 to test an upgrade.
+- Incorporates the excerpt window and exact duplicate retrieval patch. Numeric search handles Arabic, Persian and ASCII digits, even in a single mixed token on an existing FTS index. SQL prioritizes code matches across scripts and Kotlin requires exact digit tokens, preserving leading zeroes and original text for citations. No database schema change. This does not add special decimal/date interpretation.
+- Local PDF OCR cleanup preserves short and repeated numeric lines when coordinates are not available to reliably tell them apart from page numbers. It does not recover text the recognizer failed to read, infer table structure, or deduplicate imports.
+- Automatic earlier context for Cloud/Hybrid only considers cloud-only history with no screen, image or file attachments and checks the corresponding user turn before accepting a reply. Local context stays available locally. This is not a proof of all outbound behavior. Verify a complete fake-provider request and physical-device routes separately.
+- No change to the call server, experimental NPU, cloud destination configuration or physical device evidence. Near-duplicate diversity, resolving conflicts between two valid citations, PDF reimport, stronger OCR and call acceptance remain open.
+
+Reproduce host SQLite via `python3 docs/plan/checks/check_ranked_fts.py`. For Android build/test use Gradle with `-PprivaStandalone=true -PprivaOfflineOcr=true :app:testDebugUnitTest :app:assembleRelease`. For the accepted upgrade test, keep some non-sensitive chats, files and a local model on the currently installed Preview; install the signed app over it and verify that they survive.

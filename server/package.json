@@ -1,0 +1,9 @@
+{
+  "name": "privagpt-call-signaling",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {"node": ">=22"},
+  "scripts": {"start": "node index.mjs", "test": "node --test"},
+  "dependencies": {"ws": "8.23.1"}
+}

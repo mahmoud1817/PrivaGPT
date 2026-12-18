@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="ask_assistant"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/assistant_tile_label"
+        android:shortcutLongLabel="@string/assistant_service_description">
+        <intent
+            android:action="android.intent.action.ASSIST"
+            android:targetPackage="@string/shortcut_target_package"
+            android:targetClass="com.privagpt.mobile.features.assistanttrigger.AssistantPopupActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="circle_search"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/circle_tile_label"
+        android:shortcutLongLabel="@string/circle_tile_label">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="@string/shortcut_target_package"
+            android:targetClass="com.privagpt.mobile.features.superhub.SuperToolActivity">
+            <extra android:name="extra_open_tool_id" android:value="circle_to_search" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="scam_shield"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/quick_tile_label"
+        android:shortcutLongLabel="@string/process_text_label">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="@string/shortcut_target_package"
+            android:targetClass="com.privagpt.mobile.features.superhub.SuperToolActivity">
+            <extra android:name="extra_open_tool_id" android:value="assistant_shortcuts" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="widgets_gallery"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/app_name"
+        android:shortcutLongLabel="@string/widget_command_deck_desc">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="@string/shortcut_target_package"
+            android:targetClass="com.privagpt.mobile.features.superhub.SuperToolActivity">
+            <extra android:name="extra_open_tool_id" android:value="widgets_gallery" />
+        </intent>
+    </shortcut>
+</shortcuts>

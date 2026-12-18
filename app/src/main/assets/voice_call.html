@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src wss:; media-src blob:; object-src 'none'; child-src 'none'; base-uri 'none'; form-action 'none'">
+<title data-text="title">مكالمة PrivaGPT</title>
+<link rel="stylesheet" href="./voice_call.css">
+<script src="./voice_call.js" defer></script>
+</head>
+<body><main>
+<h1 data-text="heading">مكالمة داخل PrivaGPT</h1>
+<p class="muted" data-text="description">مكالمة صوتية بين طرفين برمز خاص. يجب أن يستخدم الطرف الآخر الإصدار نفسه وخادم الربط نفسه.</p>
+<section>
+<label for="endpoint" data-text="endpointLabel">رابط خادم الربط</label>
+<input id="endpoint" dir="ltr" inputmode="url" autocomplete="off" spellcheck="false" maxlength="240" placeholder="wss://your-server.example/signal">
+<label for="room" data-text="roomLabel">رمز الدعوة</label>
+<input id="room" dir="ltr" autocomplete="off" spellcheck="false" maxlength="32" placeholder="٣٢ خانة" data-placeholder="roomLength">
+<div class="row"><button id="generate" data-text="generate">أنشئ رمزًا</button><button id="copy" data-text="copy">انسخ الرمز</button></div>
+<p class="muted" data-text="sharing">أرسل الرمز ورابط الخادم إلى الشخص المقصود فقط. يمرّر خادم الربط بيانات إنشاء الاتصال ولا يسجّل الصوت.</p>
+</section>
+<details id="network"><summary data-text="network">خيارات الشبكة</summary>
+<label class="stun-label"><input type="checkbox" id="stun"><span data-text="stun">اسمح بـ STUN من Google للمساعدة في الاتصال بين شبكتين</span></label>
+<p class="muted" data-text="iceHelp">STUN يكتشف عنوان الشبكة وقد لا يكفي. TURN اختياري يمرّر الصوت المشفّر عند تعذّر المسار المباشر.</p>
+<label for="turn" data-text="turnLabel">خادم TURN اختياري</label><input id="turn" dir="ltr" autocomplete="off" maxlength="240" placeholder="turns:turn.example:5349">
+<label for="turn-user" data-text="turnUser">اسم مستخدم TURN</label><input id="turn-user" dir="ltr" autocomplete="off" maxlength="160">
+<label for="turn-pass" data-text="turnPass">كلمة مرور TURN</label><input id="turn-pass" dir="ltr" type="password" autocomplete="off" maxlength="240">
+</details>
+<section>
+<div class="status" id="status" role="status" aria-live="polite" data-text="idle">أدخل رابط الخادم والرمز، ثم اضغط على «ابدأ».</div>
+<div class="safety" id="sas" aria-labelledby="sas-heading" hidden>
+  <h2 id="sas-heading" data-text="sasHeading">رمز التحقق لهذه المكالمة</h2>
+  <output id="sas-code" dir="ltr" aria-live="polite" aria-atomic="true" aria-describedby="sas-help" hidden></output>
+  <p class="muted" id="sas-help" data-text="sasHelp" hidden>قارنوا الأرقام الستة عبر وسيلة موثوقة منفصلة عن المكالمة، لا عبر صوت المكالمة نفسها. إذا اختلف الرمزان، فأنهوا المكالمة. لا يكفي تطابق الرمز لإثبات الهوية.</p>
+  <p class="muted" id="sas-unavailable" role="status" data-text="sasUnavailable" hidden>تعذّر إنشاء رمز تحقق لهذا الاتصال. لا تعتمد هذه المكالمة على أنها موثّقة.</p>
+</div>
+<div class="row">
+<button class="primary" id="start" data-text="start">ابدأ / انضم</button>
+<button id="mute" data-text="mute" disabled aria-pressed="false">اكتم الميكروفون</button>
+<button class="danger" id="end" disabled data-text="end">إنهاء</button>
+<button id="resume-audio" hidden data-text="resume">شغّل صوت الطرف الآخر</button>
+</div>
+<p class="muted" data-text="experimental">تستمر المكالمات التجريبية ما دامت هذه الشاشة مفتوحة. لا يدعم هذا الإصدار تسجيل المكالمات أو إجراءها عبر شريحة الاتصال أو ترجمتها صوتيًا.</p>
+</section>
+<audio id="remote" autoplay playsinline></audio>
+</main>
+</body></html>

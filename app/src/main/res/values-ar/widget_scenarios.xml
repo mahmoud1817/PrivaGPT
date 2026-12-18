@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_scenario_audio">الصوت والقراءة</string>
+    <string name="widget_scenario_memo">مذكرة صوتية</string>
+    <string name="widget_scenario_reader">قارئ صوتي</string>
+    <string name="widget_scenario_ask">اسأل كتابةً</string>
+    <string name="widget_scenario_voice">المساعد الصوتي</string>
+    <string name="widget_scenario_study">الدراسة والتركيز</string>
+    <string name="widget_scenario_focus">مؤقت التركيز</string>
+    <string name="widget_scenario_cards">بطاقات المذاكرة</string>
+    <string name="widget_scenario_tasks">المهام</string>
+    <string name="widget_scenario_habits">العادات</string>
+    <string name="widget_scenario_documents">الملفات والمستندات</string>
+    <string name="widget_scenario_files">ملفاتي</string>
+    <string name="widget_scenario_pdf">أدوات PDF</string>
+    <string name="widget_scenario_qr">رموز QR</string>
+    <string name="widget_scenario_text">تنسيق النص</string>
+</resources>

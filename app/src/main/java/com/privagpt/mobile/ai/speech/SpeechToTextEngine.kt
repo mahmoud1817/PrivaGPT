@@ -1,0 +1,108 @@
+package com.privagpt.mobile.ai.speech
+
+import com.llamatik.library.platform.WhisperBridge
+import com.privagpt.mobile.ai.cloud.OpenAiCompatibleClient
+import com.privagpt.mobile.core.security.SecureKeyStore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/**
+ * Single shared speech-to-text engine (offline whisper.cpp or cloud Whisper API).
+ * Serializes all native whisper access behind a mutex so Live Subtitles, Call Interpreter and the
+ * system RecognitionService can never touch the native context concurrently.
+ */
+class SpeechToTextEngine(
+    private val keyStore: SecureKeyStore,
+    private val cloudClient: OpenAiCompatibleClient
+) {
+    private val mutex = Mutex()
+
+    private val _loadedLocalModel = MutableStateFlow<String?>(null)
+    val loadedLocalModel = _loadedLocalModel.asStateFlow()
+
+    private var loadedWhisperPath: String?
+        get() = _loadedLocalModel.value
+        set(value) { _loadedLocalModel.value = value }
+
+    /** User-selected preload: no microphone, transcription, or remote fallback. */
+    suspend fun prepareLocal(modelPath: String): Boolean = mutex.withLock {
+        withContext(Dispatchers.IO) {
+            if (!File(modelPath).isFile) return@withContext false
+            ensureWhisperLoaded(modelPath)
+            loadedWhisperPath == modelPath
+        }
+    }
+
+    private fun localWhisperPath(): String? =
+        keyStore.selectedWhisperModelPath.takeIf { it.isNotBlank() && File(it).exists() }
+
+    fun isAvailable(): Boolean = localWhisperPath() != null || keyStore.apiKey.isNotBlank()
+
+    fun backendLabel(): String = when {
+        localWhisperPath() != null -> "Offline whisper.cpp"
+        keyStore.apiKey.isNotBlank() -> "Cloud Whisper API"
+        else -> "Not configured"
+    }
+
+    /** Strict local entry point: never retries with a remote service. */
+    suspend fun transcribeLocal(wav: File, languageCode: String? = null, modelPath: String? = null): String =
+        mutex.withLock {
+            withContext(Dispatchers.IO) {
+                val path = modelPath ?: localWhisperPath() ?: error("Select a local Whisper model first")
+                require(File(path).isFile) { "The selected local Whisper model is missing" }
+                ensureWhisperLoaded(path)
+                check(loadedWhisperPath == path) { "Could not load the selected local Whisper model" }
+                TranscriptCleaner.clean(WhisperBridge.transcribeWav(wav.absolutePath, languageCode, null))
+            }
+        }
+
+    suspend fun transcribe(wav: File, languageCode: String? = null): String = mutex.withLock {
+        withContext(Dispatchers.IO) {
+            val local = localWhisperPath()
+            val raw = try {
+                when {
+                    local != null -> {
+                        ensureWhisperLoaded(local)
+                        if (loadedWhisperPath != null) {
+                            WhisperBridge.transcribeWav(wav.absolutePath, languageCode, null)
+                        } else {
+                            ""
+                        }
+                    }
+                    keyStore.apiKey.isNotBlank() -> cloudClient.transcribeWavAudio(
+                        baseUrl = keyStore.apiBaseUrl,
+                        apiKey = keyStore.apiKey,
+                        wavFile = wav,
+                        languageHint = languageCode
+                    ).getOrDefault("")
+                    else -> ""
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                ""
+            }
+            TranscriptCleaner.clean(raw)
+        }
+    }
+
+    private fun ensureWhisperLoaded(path: String) {
+        if (loadedWhisperPath == path) return
+        if (loadedWhisperPath != null) runCatching { WhisperBridge.release() }
+        val ok = runCatching { WhisperBridge.initModel(path) }.getOrDefault(false)
+        loadedWhisperPath = if (ok) path else null
+    }
+
+    suspend fun release() = mutex.withLock {
+        if (loadedWhisperPath != null) {
+            runCatching { WhisperBridge.release() }
+            loadedWhisperPath = null
+        }
+    }
+}

@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <string name="nav_assistant">Assistant</string>
+    <string name="nav_chat">Chat</string>
+    <string name="nav_tools">Tools</string>
+    <string name="nav_files">Files</string>
+    <string name="chat_intro">How can I help?</string>
+    <string name="chat_local">Local chat runs on your device with a compatible GGUF or LiteRT-LM text model.</string>
+    <string name="chat_cloud">Your cloud provider receives the messages you send.</string>
+    <string name="chat_hybrid">Hybrid mode routes quick prompts locally and uses cloud for complex tasks.</string>
+    <string name="chat_setup">Set up engine</string>
+    <string name="chat_files">Ask my files</string>
+    <string name="chat_starter_study">Help me plan my study week</string>
+    <string name="chat_starter_email">Draft a meeting request</string>
+    <string name="chat_hint">Message PrivaGPT</string>
+    <string name="chat_clear_title">Clear this conversation?</string>
+    <string name="chat_clear_body">This removes all messages from the current conversation.</string>
+    <string name="chat_delete_title">Delete conversation?</string>
+    <string name="chat_delete_body">The conversation and its messages will be removed.</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="chat_screen">Screen</string>
+    <string name="chat_web">Web</string>
+    <string name="chat_key_needed">Add a provider key for cloud chat, or search your files on this device.</string>
+    <string name="appearance">Appearance &amp; Language</string>
+    <string name="theme_label">Theme</string>
+    <string name="emerald">Obsidian Emerald</string>
+    <string name="emerald_desc">Pro dark mode with sharp emerald contrast</string>
+    <string name="ocean">Deep Ocean</string>
+    <string name="ocean_desc">Frosted navy with organic rounded surfaces</string>
+
+    <string name="cyber">Cyber Neon</string>
+    <string name="cyber_desc">Near-black surfaces with violet accents</string>
+    <string name="daylight">Daylight Paper</string>
+    <string name="daylight_desc">Clean light mode for daytime reading</string>
+    <string name="aurora">Aurora Flow</string>
+    <string name="aurora_desc">Soft northern-light colors with violet accents</string>
+    <string name="language_label">App language</string>
+    <string name="done">Done</string>
+    <string name="home_intro">On-screen assistant, voice &amp; device automation</string>
+    <string name="tool_search">Search assistant capabilities</string>
+    <string name="no_tool">No matching capabilities</string>
+    <string name="voice_title">Voice assistant</string>
+
+    <string name="translate_title">Screen translation</string>
+    <string name="quick_chat">Open chat</string>
+    <string name="quick_files">Ask my files</string>
+    <string name="device_status">Device &amp; permissions</string>
+    <string name="tool_catalog">Utilities &amp; Toolbox</string>
+    <string name="filter_reset">Show all utilities</string>
+    <string name="tool_filter">Search utilities by name or task</string>
+    <string name="filter_empty">No utilities match these filters</string>
+    <string name="history_label">Chat History</string>
+    <string name="new_chat_label">New Chat</string>
+    <string name="clear_chat_label">Clear Chat</string>
+    <string name="switch_model">Switch AI Engine or Model</string>
+    <string name="files_header">Ask My Files</string>
+    <string name="files_hint">Ask or search inside your selected files…</string>
+    <string name="import_label">Import</string>
+    <string name="note_label">Note</string>
+    <string name="empty_files">No files added yet</string>
+    <string name="sample_label">+ Add Sample Notes</string>
+    <string name="reply_pending">Thinking…</string>
+</resources>

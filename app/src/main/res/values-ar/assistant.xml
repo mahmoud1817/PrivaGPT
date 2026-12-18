@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <string name="nav_assistant">المساعد</string>
+    <string name="nav_chat">المحادثة</string>
+    <string name="nav_tools">الأدوات</string>
+    <string name="nav_files">ملفاتي</string>
+    <string name="chat_intro">كيف يمكنني مساعدتك؟</string>
+    <string name="chat_local">تعمل المحادثة المحلية على جهازك دون اتصال باستخدام نموذج نصي متوافق بصيغة GGUF أو LiteRT-LM.</string>
+    <string name="chat_cloud">تصل الرسائل التي ترسلها إلى مزوّد الخدمة السحابية.</string>
+    <string name="chat_hybrid">ينفّذ الوضع الهجين الطلبات السريعة محليًا ويستخدم السحابة للمهام الأكبر.</string>
+    <string name="chat_setup">إعداد المحرك</string>
+    <string name="chat_files">اسأل ملفاتي</string>
+    <string name="chat_starter_study">ساعدني على تنظيم دراستي لهذا الأسبوع</string>
+    <string name="chat_starter_email">ساعدني على كتابة طلب اجتماع</string>
+    <string name="chat_hint">اكتب رسالة إلى PrivaGPT</string>
+    <string name="chat_clear_title">هل تريد حذف رسائل هذه المحادثة؟</string>
+    <string name="chat_clear_body">ستُحذف جميع رسائل المحادثة الحالية.</string>
+    <string name="chat_delete_title">تحذف المحادثة؟</string>
+    <string name="chat_delete_body">ستُحذف المحادثة وجميع رسائلها.</string>
+    <string name="action_delete">حذف</string>
+    <string name="action_cancel">إلغاء</string>
+    <string name="chat_screen">الشاشة</string>
+    <string name="chat_web">الويب</string>
+    <string name="chat_key_needed">أضِف مفتاح المزوّد للمحادثة السحابية، أو ابحث في ملفاتك على الجهاز.</string>
+    <string name="appearance">المظهر واللغة</string>
+    <string name="theme_label">المظهر</string>
+    <string name="emerald">الزمرد الداكن</string>
+    <string name="emerald_desc">مظهر داكن احترافي بتباين زمردي هادئ</string>
+    <string name="ocean">المحيط الهادئ</string>
+    <string name="ocean_desc">أزرق بحري عميق بحواف دائرية ناعمة</string>
+
+    <string name="cyber">نبض السايبر</string>
+    <string name="cyber_desc">خلفية شبه سوداء مع لمسات بنفسجية</string>
+    <string name="daylight">نسيم النهار</string>
+    <string name="daylight_desc">وضع نهاري فاتح ومريح للقراءة بالنهار</string>
+    <string name="aurora">الشفق الحي</string>
+    <string name="aurora_desc">ألوان شفق هادئة مع لمسات بنفسجية</string>
+    <string name="language_label">لغة التطبيق</string>
+    <string name="done">تم</string>
+    <string name="home_intro">مساعد الشاشة والصوت وأتمتة المهام</string>
+    <string name="tool_search">ابحث في قدرات المساعد</string>
+    <string name="no_tool">لم نعثر على ميزة بهذا الاسم</string>
+    <string name="voice_title">المساعد الصوتي</string>
+
+    <string name="translate_title">ترجمة الشاشة</string>
+    <string name="quick_chat">المحادثة</string>
+    <string name="quick_files">اسأل ملفاتي</string>
+    <string name="device_status">حالة الجهاز والصلاحيات</string>
+    <string name="tool_catalog">الأدوات المساعدة</string>
+    <string name="filter_reset">عرض كل الأدوات</string>
+    <string name="tool_filter">ابحث في الأدوات بالاسم أو الوظيفة</string>
+    <string name="filter_empty">لم نعثر على أدوات تطابق البحث والفلاتر</string>
+    <string name="history_label">سجل المحادثات</string>
+    <string name="new_chat_label">محادثة جديدة</string>
+    <string name="clear_chat_label">مسح الرسائل</string>
+    <string name="switch_model">اختيار المحرك أو النموذج</string>
+    <string name="files_header">ملفاتي</string>
+    <string name="files_hint">اسأل أو ابحث في ملفاتك المحددة…</string>
+    <string name="import_label">استيراد</string>
+    <string name="note_label">ملاحظة</string>
+    <string name="empty_files">لم تُضف أي ملفات بعد</string>
+    <string name="sample_label">+ إضافة ملاحظة تجريبية</string>
+    <string name="reply_pending">جارٍ التفكير…</string>
+</resources>
