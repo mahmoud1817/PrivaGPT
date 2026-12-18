@@ -78,34 +78,35 @@ class OpenAiCompatibleClient internal constructor(private val client: OkHttpClie
     ): Flow<AiStreamEvent> = callbackFlow {
         val cleanBase = baseUrl.trim().trimEnd('/')
         if (cleanBase.isBlank()) {
-            trySend(AiStreamEvent.Error("Base URL is empty"))
+            trySendBlocking(AiStreamEvent.Error("Base URL is empty"))
             close()
             return@callbackFlow
         }
         val (effectiveBase, cleanKey) = resolveEffectiveEndpoint(cleanBase, apiKey)
         if (imageJpegFile != null && (!imageJpegFile.isFile ||
                 EndpointOriginPolicy.normalizeOrigin(cleanBase) != EndpointOriginPolicy.normalizeOrigin(effectiveBase))) {
-            trySend(AiStreamEvent.Error("Selected image unavailable or API destination changed. Nothing uploaded."))
+            trySendBlocking(AiStreamEvent.Error("Selected image unavailable or API destination changed. Nothing uploaded."))
             close()
             return@callbackFlow
         }
         EndpointOriginPolicy.validateRequestTransport(effectiveBase)?.let { transportErr ->
-            trySend(AiStreamEvent.Error(transportErr))
+            trySendBlocking(AiStreamEvent.Error(transportErr))
             close()
             return@callbackFlow
         }
         val isLocalOllama = ProviderErrorClassifier.isLocalOrLanUrl(effectiveBase)
         if (cleanKey.isBlank() && !isLocalOllama) {
-            trySend(AiStreamEvent.Error("API key is empty. Configure a Cloud API key or switch to Local Offline AI."))
+            trySendBlocking(AiStreamEvent.Error("API key is empty. Configure a Cloud API key or switch to Local Offline AI."))
             close()
             return@callbackFlow
         }
 
         val endpoint = if (effectiveBase.endsWith("/chat/completions")) effectiveBase else "$effectiveBase/chat/completions"
-        val normalizedModel = if (GeminiStudioEndpoint.isGoogleOrigin(effectiveBase)) {
-            model.trim().removePrefix("google/").ifBlank { GEMINI_FALLBACK_MODEL }
-        } else {
-            model.trim()
+        val normalizedModel = com.privagpt.mobile.core.security.ManualCloudModel.normalize(effectiveBase, model)
+        if (normalizedModel.isBlank()) {
+            trySendBlocking(AiStreamEvent.Error("Select a cloud model in AI Engine settings."))
+            close()
+            return@callbackFlow
         }
 
         val messagesArray = buildJsonArray {
@@ -124,6 +125,11 @@ class OpenAiCompatibleClient internal constructor(private val client: OkHttpClie
                 }
             }
             if (imageJpegFile != null && imageJpegFile.exists()) {
+                if (imageJpegFile.length() > MAX_IMAGE_UPLOAD_BYTES) {
+                    trySendBlocking(AiStreamEvent.Error("Image exceeds 8 MiB upload limit."))
+                    close()
+                    return@callbackFlow
+                }
                 val mime = if (imageJpegFile.extension.equals("png", ignoreCase = true)) "image/png" else "image/jpeg"
                 val b64 = Base64.encodeToString(imageJpegFile.readBytes(), Base64.NO_WRAP)
                 add(buildJsonObject {
@@ -151,9 +157,9 @@ class OpenAiCompatibleClient internal constructor(private val client: OkHttpClie
 
         val activeCall = AtomicReference<Call?>(null)
 
-        fun launchAttempt(targetModel: String, allowFallbackRetry: Boolean, retryIndex: Int = 0) {
+        fun launchAttempt(targetModel: String, retryIndex: Int = 0) {
             val payload = buildJsonObject {
-                put("model", targetModel.ifBlank { GEMINI_FALLBACK_MODEL })
+                put("model", targetModel)
                 put("stream", true)
                 put("temperature", 0.35)
                 put("messages", messagesArray)
@@ -193,13 +199,13 @@ class OpenAiCompatibleClient internal constructor(private val client: OkHttpClie
                         launch {
                             delay(backoffMs)
                             if (!isClosedForSend) {
-                                launchAttempt(targetModel, allowFallbackRetry, retryIndex + 1)
+                                launchAttempt(targetModel, retryIndex + 1)
                             }
                         }
                         return
                     }
                     val (_, friendly) = ProviderErrorClassifier.classifyThrowable(e)
-                    trySend(AiStreamEvent.Error(friendly))
+                    trySendBlocking(AiStreamEvent.Error(friendly))
                     close()
                 }
 
@@ -217,16 +223,12 @@ class OpenAiCompatibleClient internal constructor(private val client: OkHttpClie
                 private fun consumeResponse(response: Response) {
                     response.use { resp ->
                         if (!resp.isSuccessful) {
-                            if (allowFallbackRetry && shouldRetryGeminiFallback(effectiveBase, targetModel, resp.code)) {
-                                launchAttempt(GEMINI_FALLBACK_MODEL, false, retryIndex)
-                                return
-                            }
                             if (ProviderErrorClassifier.isRetryableHttpCode(resp.code) && retryIndex < MAX_RETRIES && !isClosedForSend) {
                                 val backoffMs = BACKOFF_MS.getOrElse(retryIndex) { 1500L }
                                 launch {
                                     delay(backoffMs)
                                     if (!isClosedForSend) {
-                                        launchAttempt(targetModel, allowFallbackRetry, retryIndex + 1)
+                                        launchAttempt(targetModel, retryIndex + 1)
                                     }
                                 }
                                 return
@@ -339,7 +341,7 @@ class OpenAiCompatibleClient internal constructor(private val client: OkHttpClie
             })
         }
 
-        launchAttempt(normalizedModel, allowFallbackRetry = imageJpegFile == null)
+        launchAttempt(normalizedModel)
 
         awaitClose {
             activeCall.get()?.cancel()
@@ -360,8 +362,8 @@ class OpenAiCompatibleClient internal constructor(private val client: OkHttpClie
         runCatching {
             val (cleanBase, cleanKey) = resolveEffectiveEndpoint(baseUrl, apiKey)
             EndpointOriginPolicy.validateRequestTransport(cleanBase)?.let { error(it) }
-            if (cleanBase.contains("generativelanguage.googleapis.com", ignoreCase = true)) {
-                return@runCatching transcribeViaChatInputAudio(cleanBase, cleanKey, model, wavFile, languageHint, allowRetry = true)
+            if (GeminiStudioEndpoint.isGoogleOrigin(cleanBase)) {
+                return@runCatching transcribeViaChatInputAudio(cleanBase, cleanKey, model, wavFile, languageHint)
             }
 
             val url = "$cleanBase/audio/transcriptions"
@@ -391,7 +393,7 @@ class OpenAiCompatibleClient internal constructor(private val client: OkHttpClie
 
             client.newCall(req).execute().use { resp ->
                 if (resp.code == 404) {
-                    return@runCatching transcribeViaChatInputAudio(cleanBase, cleanKey, model, wavFile, languageHint, allowRetry = true)
+                    return@runCatching transcribeViaChatInputAudio(cleanBase, cleanKey, model, wavFile, languageHint)
                 }
                 if (!resp.isSuccessful) {
                     error("STT HTTP ${resp.code}: ${resp.body?.string()?.take(200)}")
@@ -408,9 +410,11 @@ class OpenAiCompatibleClient internal constructor(private val client: OkHttpClie
         apiKey: String,
         model: String,
         wavFile: File,
-        languageHint: String?,
-        allowRetry: Boolean
+        languageHint: String?
     ): String {
+        require(wavFile.length() <= MAX_AUDIO_UPLOAD_BYTES) {
+            "Audio exceeds 12 MiB upload limit."
+        }
         val endpoint = if (cleanBase.endsWith("/chat/completions")) cleanBase else "$cleanBase/chat/completions"
         val b64 = Base64.encodeToString(wavFile.readBytes(), Base64.NO_WRAP)
         val instruction = buildString {
@@ -442,15 +446,14 @@ class OpenAiCompatibleClient internal constructor(private val client: OkHttpClie
         }
         val req = Request.Builder()
             .url(endpoint)
-            .header("Authorization", "Bearer $apiKey")
+            .apply {
+                if (apiKey.isNotBlank()) header("Authorization", "Bearer $apiKey")
+            }
             .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
 
         client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) {
-                if (allowRetry && shouldRetryGeminiFallback(cleanBase, effectiveModel, resp.code)) {
-                    return transcribeViaChatInputAudio(cleanBase, apiKey, GEMINI_FALLBACK_MODEL, wavFile, languageHint, allowRetry = false)
-                }
                 error("Audio chat STT HTTP ${resp.code}: ${resp.body?.string()?.take(200)}")
             }
             val raw = resp.body?.string().orEmpty()
@@ -480,7 +483,7 @@ class OpenAiCompatibleClient internal constructor(private val client: OkHttpClie
                 val transcript = transcribeWavAudio(cleanBase, cleanKey, wavFile, model = effectiveModel).getOrThrow()
                 return@runCatching transcript to ""
             }
-            transcribeAndTranslateAttempt(cleanBase, cleanKey, wavFile, targetLanguage, effectiveModel, allowRetry = true)
+            transcribeAndTranslateAttempt(cleanBase, cleanKey, wavFile, targetLanguage, effectiveModel)
         }
     }
 
@@ -489,9 +492,11 @@ class OpenAiCompatibleClient internal constructor(private val client: OkHttpClie
         apiKey: String,
         wavFile: File,
         targetLanguage: String,
-        model: String,
-        allowRetry: Boolean
+        model: String
     ): Pair<String, String> {
+        require(wavFile.length() <= MAX_AUDIO_UPLOAD_BYTES) {
+            "Audio exceeds 12 MiB upload limit."
+        }
         val endpoint = if (cleanBase.endsWith("/chat/completions")) cleanBase else "$cleanBase/chat/completions"
         val b64 = Base64.encodeToString(wavFile.readBytes(), Base64.NO_WRAP)
         val prompt = "Listen to this audio clip. If there is no clear human speech, reply ONLY with {\"t\":\"\",\"tr\":\"\"}. " +
@@ -523,23 +528,15 @@ class OpenAiCompatibleClient internal constructor(private val client: OkHttpClie
 
         val req = Request.Builder()
             .url(endpoint)
-            .header("Authorization", "Bearer $apiKey")
+            .apply {
+                if (apiKey.isNotBlank()) header("Authorization", "Bearer $apiKey")
+            }
             .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
 
         client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) {
-                if (allowRetry && shouldRetryGeminiFallback(cleanBase, model, resp.code)) {
-                    return transcribeAndTranslateAttempt(
-                        cleanBase,
-                        apiKey,
-                        wavFile,
-                        targetLanguage,
-                        GEMINI_FALLBACK_MODEL,
-                        allowRetry = false
-                    )
-                }
-                if (resp.code in setOf(400, 404, 422) && !cleanBase.contains("generativelanguage.googleapis.com", ignoreCase = true)) {
+                if (resp.code in setOf(400, 404, 422) && !GeminiStudioEndpoint.isGoogleOrigin(cleanBase)) {
                     val transcript = transcribeWavAudio(cleanBase, apiKey, wavFile, model = model).getOrNull()
                     if (!transcript.isNullOrBlank()) {
                         return transcript to ""
@@ -570,15 +567,9 @@ class OpenAiCompatibleClient internal constructor(private val client: OkHttpClie
     }
 
     private fun supportsChatInputAudio(cleanBase: String, model: String): Boolean {
-        if (cleanBase.contains("generativelanguage.googleapis.com", ignoreCase = true)) return true
+        if (GeminiStudioEndpoint.isGoogleOrigin(cleanBase)) return true
         val lower = model.lowercase(java.util.Locale.ROOT)
         return lower.contains("gemini") || lower.contains("audio")
-    }
-
-    private fun shouldRetryGeminiFallback(cleanBase: String, currentModel: String, httpCode: Int): Boolean {
-        return cleanBase.contains("generativelanguage.googleapis.com", ignoreCase = true) &&
-            httpCode in GEMINI_RETRY_CODES &&
-            !currentModel.equals(GEMINI_FALLBACK_MODEL, ignoreCase = true)
     }
 
     /**
@@ -693,7 +684,8 @@ class OpenAiCompatibleClient internal constructor(private val client: OkHttpClie
 
     companion object {
         const val GEMINI_FALLBACK_MODEL = "gemini-flash-lite-latest"
-        private val GEMINI_RETRY_CODES = setOf(404, 429, 503)
+        const val MAX_IMAGE_UPLOAD_BYTES = 8L * 1024L * 1024L
+        const val MAX_AUDIO_UPLOAD_BYTES = 12L * 1024L * 1024L
         private const val MAX_RETRIES = 2
         private val BACKOFF_MS = longArrayOf(650L, 1500L)
 
@@ -702,21 +694,14 @@ class OpenAiCompatibleClient internal constructor(private val client: OkHttpClie
             val cleanKey = apiKey.trim().let {
                 if (it.startsWith("Bearer ", ignoreCase = true)) it.substring(7).trim() else it
             }
-            val isOpenRouter = EndpointOriginPolicy.normalizeOrigin(cleanBase) == GeminiStudioEndpoint.OPENROUTER_ORIGIN
-            val effectiveBase = when {
-                GeminiStudioEndpoint.isGeminiKey(cleanKey) && isOpenRouter -> GeminiStudioEndpoint.BASE_URL
-                cleanKey.startsWith("gsk_") && isOpenRouter ->
-                    "https://api.groq.com/openai/v1"
-                else -> GeminiStudioEndpoint.compatibilityBase(cleanBase) ?: cleanBase
-            }
+            val effectiveBase = GeminiStudioEndpoint.compatibilityBase(cleanBase) ?: cleanBase
             return effectiveBase to cleanKey
         }
 
         fun resolveFastRealtimeAudioModel(effectiveBase: String, configuredModel: String): String {
-            if (GeminiStudioEndpoint.isGoogleOrigin(effectiveBase)) {
-                return GEMINI_FALLBACK_MODEL
-            }
-            return configuredModel.trim().ifBlank { GEMINI_FALLBACK_MODEL }
+            return com.privagpt.mobile.core.security.ManualCloudModel
+                .normalize(effectiveBase, configuredModel)
+                .ifBlank { GEMINI_FALLBACK_MODEL }
         }
     }
 }

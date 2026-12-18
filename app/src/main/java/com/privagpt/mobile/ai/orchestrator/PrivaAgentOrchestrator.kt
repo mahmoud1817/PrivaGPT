@@ -119,6 +119,7 @@ class PrivaAgentOrchestrator(
         resetContextBeforeRun: Boolean = keyStore.statelessFreshContext,
         modelRole: ModelRole? = null,
         expectedCloudBaseUrl: String? = null,
+        expectedCloudModel: String? = null,
         preserveExplicitHistory: Boolean = false,
         onBackendSelected: ((PreferredAiMode) -> Unit)? = null,
         onHybridRouteDecided: ((HybridRouteExplanation) -> Unit)? = null,
@@ -239,6 +240,7 @@ class PrivaAgentOrchestrator(
                 modelRole = modelRole,
                 localModelPathOverride = assignedLocalPath.takeIf(String::isNotBlank),
                 expectedCloudBaseUrl = expectedCloudBaseUrl,
+                expectedCloudModel = expectedCloudModel,
                 onBackendSelected = onBackendSelected,
                 onHybridRouteDecided = onHybridRouteDecided,
                 requiredHybridBackend = requiredHybridBackend

@@ -10,6 +10,7 @@ import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
 import android.text.InputType
@@ -46,6 +47,12 @@ import java.util.concurrent.atomic.AtomicReference
 class PrivaAccessibilityService : AccessibilityService() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val gestureCbThread by lazy {
+        HandlerThread("PrivaA11yGestureCb").apply { start() }
+    }
+    private val gestureCbHandler by lazy { Handler(gestureCbThread.looper) }
+    @Volatile
+    private var gestureThreadInitialized = false
     private val autoCaptureExecutor = Executors.newSingleThreadExecutor()
     private val keyDetector = DoublePressKeyDetector()
     private var shortcutRevision = -1L
@@ -150,6 +157,9 @@ class PrivaAccessibilityService : AccessibilityService() {
             _isConnected.value = false
         }
         runCatching { autoCaptureExecutor.shutdownNow() }
+        if (gestureThreadInitialized) {
+            runCatching { gestureCbThread.quitSafely() }
+        }
         super.onDestroy()
     }
 
@@ -251,9 +261,28 @@ class PrivaAccessibilityService : AccessibilityService() {
         }
 
         if (matches.isEmpty()) {
+            val customBlocked = currentCustomBlockedPackages()
+            val rootPkg = roots.first().packageName?.toString().orEmpty()
+            if (PrivacyRedactor.isSensitivePackage(rootPkg, customBlocked)) {
+                return false to "No UI element matching '$cleanNeedle' (protected screen)"
+            }
             val preview = ArrayList<ScreenNode>(24)
             collectScreenNodes(roots.first(), preview)
-            val labels = preview.mapNotNull { it.text ?: it.desc }.distinct().take(10)
+            val safeSnapshot = PrivacyRedactor.redactSnapshot(
+                ScreenSnapshot(
+                    pkg = rootPkg.ifBlank { "unknown" },
+                    ts = System.currentTimeMillis(),
+                    extractionMs = 0L,
+                    source = ScreenSource.ASSIST_STRUCTURE,
+                    nodes = preview
+                ),
+                enabled = true,
+                customBlockedPackages = customBlocked
+            )
+            if (safeSnapshot.blockedApp) {
+                return false to "No UI element matching '$cleanNeedle' (protected screen)"
+            }
+            val labels = safeSnapshot.nodes.mapNotNull { it.text ?: it.desc }.distinct().take(10)
             return false to "No UI element matching '$cleanNeedle'. Visible: ${labels.joinToString(", ")}"
         }
 
@@ -411,6 +440,11 @@ class PrivaAccessibilityService : AccessibilityService() {
         resourceIdSuffixes: List<String> = emptyList(),
         excludeOwnApp: Boolean = true
     ): Pair<Boolean, String> {
+        val customBlocked = currentCustomBlockedPackages()
+        val fgPkg = getForegroundPackage(excludeOwnApp = excludeOwnApp)
+        if (fgPkg.isNotBlank() && PrivacyRedactor.isSensitivePackage(fgPkg, customBlocked)) {
+            return false to "Blocked: sensitive app or protected password field"
+        }
         val roots = getCandidateRoots(excludeOwnApp = excludeOwnApp)
 
         var targetNode: AccessibilityNodeInfo? = null
@@ -452,6 +486,10 @@ class PrivaAccessibilityService : AccessibilityService() {
             return false to "No editable input field found on screen"
         }
 
+        if (isBlockedOrSensitiveNode(targetNode, customBlocked)) {
+            return false to "Blocked: sensitive app or protected password field"
+        }
+
         targetNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         targetNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         val args = Bundle().apply {
@@ -466,12 +504,23 @@ class PrivaAccessibilityService : AccessibilityService() {
     }
 
     fun readActiveEditableText(excludeOwnApp: Boolean = true): String? {
+        val ks = (application as? PrivaGptApplication)?.container?.keyStore
+        val customBlocked = ks?.customBlockedPackages.orEmpty()
+        val shouldRedact = ks?.redactSensitiveNodes ?: true
+        val fgPkg = getForegroundPackage(excludeOwnApp = excludeOwnApp)
+        if (fgPkg.isNotBlank() && PrivacyRedactor.isSensitivePackage(fgPkg, customBlocked)) {
+            return null
+        }
+
         val focused = findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
         if (focused != null && (!excludeOwnApp || focused.packageName?.toString() != packageName)) {
+            if (isBlockedOrSensitiveNode(focused, customBlocked)) return null
             if (!focused.isShowingHintText) {
                 val t = focused.text?.toString()?.trim()
                 val hint = focused.hintText?.toString()?.trim()
-                if (!t.isNullOrBlank() && t != hint) return t
+                if (!t.isNullOrBlank() && t != hint) {
+                    return if (shouldRedact) PrivacyRedactor.redactText(t).first else t
+                }
             }
         }
         val roots = getCandidateRoots(excludeOwnApp = excludeOwnApp)
@@ -479,10 +528,25 @@ class PrivaAccessibilityService : AccessibilityService() {
         for (root in roots) {
             collectEditableNodes(root, editables)
         }
-        return editables.firstNotNullOfOrNull { n ->
+        val raw = editables.firstNotNullOfOrNull { n ->
+            if (isBlockedOrSensitiveNode(n, customBlocked)) return@firstNotNullOfOrNull null
             if (n.isShowingHintText) return@firstNotNullOfOrNull null
             n.text?.toString()?.trim()?.takeIf { it.isNotBlank() && it != n.hintText?.toString()?.trim() }
+        } ?: return null
+        return if (shouldRedact) PrivacyRedactor.redactText(raw).first else raw
+    }
+
+    private fun currentCustomBlockedPackages(): Set<String> =
+        (application as? PrivaGptApplication)?.container?.keyStore?.customBlockedPackages.orEmpty()
+
+    private fun isBlockedOrSensitiveNode(node: AccessibilityNodeInfo?, customBlocked: Set<String>): Boolean {
+        if (node == null) return true
+        if (PrivacyRedactor.isSensitivePackage(node.packageName?.toString().orEmpty(), customBlocked)) return true
+        if (node.isPassword || PrivacyRedactor.isPasswordInputType(node.inputType)) return true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && node.isAccessibilityDataSensitive) {
+            return true
         }
+        return false
     }
 
     fun getForegroundPackage(excludeOwnApp: Boolean = false): String {
@@ -555,13 +619,15 @@ class PrivaAccessibilityService : AccessibilityService() {
                 latch.countDown()
             }
         }
+        gestureThreadInitialized = true
+        val cbHandler = gestureCbHandler
         val dispatched = if (Looper.myLooper() == Looper.getMainLooper()) {
-            dispatchGesture(gesture, callback, null)
+            dispatchGesture(gesture, callback, cbHandler)
         } else {
             var res = false
             val postLatch = CountDownLatch(1)
             mainHandler.post {
-                res = dispatchGesture(gesture, callback, mainHandler)
+                res = dispatchGesture(gesture, callback, cbHandler)
                 postLatch.countDown()
             }
             postLatch.await(1500, TimeUnit.MILLISECONDS)

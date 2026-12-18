@@ -15,6 +15,8 @@ import com.privagpt.mobile.ai.rag.RagTextCursor
 import com.privagpt.mobile.ai.rag.RagTextPage
 import com.privagpt.mobile.core.hardware.HardwareProfile
 import com.privagpt.mobile.core.hardware.PreferredAiMode
+import com.privagpt.mobile.core.privacy.PrivacyFirewall
+import com.privagpt.mobile.core.security.EndpointOriginPolicy
 import com.privagpt.mobile.core.security.SecureKeyStore
 import com.privagpt.mobile.data.db.PrivaDatabase
 import com.privagpt.mobile.data.db.RagDocumentEntity
@@ -61,6 +63,14 @@ data class FilesQaHistoryEntry(
     val matchedChunks: List<RagMatch>
 )
 
+data class FilesQaCloudTarget(
+    val baseUrl: String,
+    val origin: String,
+    val model: String,
+    val question: String,
+    val selectedDocIds: Set<Long>?
+)
+
 data class FilesQaUiState(
     val mode: FilesQaMode = FilesQaMode.INSTANT,
     val selectedDocIds: Set<Long>? = null,
@@ -81,6 +91,7 @@ data class FilesQaUiState(
     val textPage: RagTextPage? = null,
     val textAfter: RagTextCursor? = null,
     val textBack: List<RagTextCursor?> = emptyList(),
+    val pendingOnlineDisclosureTarget: FilesQaCloudTarget? = null,
     internal val pendingChatImportToken: Long? = null
 ) {
     fun toggleDocument(id: Long): FilesQaUiState {
@@ -191,15 +202,29 @@ class FilesQaController(
         }
     }
 
+    private var approvedOnlineTarget: Pair<String, String>? = null
+
+    fun approveOnlineCloudDisclosure() {
+        val pending = _state.value.pendingOnlineDisclosureTarget ?: return
+        approvedOnlineTarget = pending.origin to pending.model
+        _state.update { it.copy(pendingOnlineDisclosureTarget = null) }
+        ask(pending.question)
+    }
+
+    fun dismissOnlineCloudDisclosure() {
+        _state.update { it.copy(pendingOnlineDisclosureTarget = null) }
+    }
+
     fun openDocumentPreview(docId: Long) {
         previewJob?.cancel()
         previewJob = scope.launch(Dispatchers.IO) {
             val ragDao = database.ragDao()
             val doc = ragDao.getDocumentById(docId) ?: return@launch
             val paragraphs = ragStore.readSourceParagraphs(docId)
-            val combined = (if (paragraphs.isNotEmpty()) paragraphs.joinToString("\n\n") { it.second }
+            val rawCombined = (if (paragraphs.isNotEmpty()) paragraphs.joinToString("\n\n") { it.second }
                 else ragDao.getChunksForDocument(docId).joinToString("\n\n") { it.content })
                 .ifBlank { loc("(مستند فارغ)", "(Empty indexed document)") }
+            val combined = truncateDocumentPreview(rawCombined, isAr())
             _state.update {
                 it.copy(
                     previewDocTitle = doc.title,
@@ -385,12 +410,10 @@ class FilesQaController(
                 }
 
                 val fileRole = ModelRole.FILES_QA
-                val filesLocalPath = keyStore.localModelForRole(fileRole).ifBlank {
-                    keyStore.selectedLocalModelPath.ifBlank {
-                        modelManager.state.value.discoveredModels.firstOrNull(fileRole::acceptsLocalModel)
-                            ?.pathOrUri.orEmpty()
-                    }
-                }
+                val filesLocalPath = resolveFilesQaLocalModelPath(
+                    roleModelPath = keyStore.localModelForRole(fileRole),
+                    selectedLocalModelPath = keyStore.selectedLocalModelPath
+                )
                 if (mode == FilesQaMode.OFFLINE && filesLocalPath.isBlank()) {
                     updateResult {
                         it.copy(
@@ -446,6 +469,77 @@ class FilesQaController(
                     PreferredAiMode.CLOUD_OPENAI
                 }
 
+                var expectedBase: String? = null
+                var expectedModel: String? = null
+                if (mode == FilesQaMode.ONLINE) {
+                    val base = keyStore.apiBaseUrl.trim()
+                    when (
+                        val decision = FilesQaOnlinePolicy.evaluate(
+                            firewallBlocked = PrivacyFirewall.isBlocked(),
+                            baseUrl = base,
+                            roleModel = keyStore.cloudModelForRole(fileRole, base),
+                            fallbackModel = keyStore.apiModel.trim(),
+                            approvedTarget = approvedOnlineTarget,
+                            question = q,
+                            selectedDocIds = request.selectedDocIds
+                        )
+                    ) {
+                        FilesQaOnlineDecision.FirewallBlocked -> {
+                            updateResult {
+                                it.copy(
+                                    answer = loc(
+                                        "الوضع المحلي فقط مفعّل؛ تم منع إرسال مقاطع الملفات إلى السحابة.",
+                                        "Local-only Privacy Firewall is active; sending document excerpts to Cloud is blocked."
+                                    ),
+                                    matchedChunks = matches,
+                                    isAnswering = false,
+                                    latencyMs = System.currentTimeMillis() - t0,
+                                    statusText = loc("ممنوع في الوضع المحلي فقط", "Blocked in Local-only mode"),
+                                    grounded = null
+                                )
+                            }
+                            return@launch
+                        }
+                        FilesQaOnlineDecision.IncompleteConfig -> {
+                            updateResult {
+                                it.copy(
+                                    answer = loc(
+                                        "اضبط عنوان المزوّد السحابي والنموذج أولاً في إعدادات المحرك.",
+                                        "Configure a Cloud API base URL and model in AI Engine settings first."
+                                    ),
+                                    matchedChunks = matches,
+                                    isAnswering = false,
+                                    latencyMs = System.currentTimeMillis() - t0,
+                                    statusText = loc("إعدادات السحابة غير مكتملة", "Cloud settings incomplete"),
+                                    grounded = null
+                                )
+                            }
+                            return@launch
+                        }
+                        is FilesQaOnlineDecision.NeedsApproval -> {
+                            val pending = decision.target
+                            updateResult {
+                                it.copy(
+                                    matchedChunks = matches,
+                                    isAnswering = false,
+                                    latencyMs = System.currentTimeMillis() - t0,
+                                    pendingOnlineDisclosureTarget = pending,
+                                    statusText = loc(
+                                        "مطلوب موافقة قبل إرسال المقاطع إلى ${pending.origin} (${pending.model})",
+                                        "Approval required before sending excerpts to ${pending.origin} (${pending.model})"
+                                    ),
+                                    grounded = null
+                                )
+                            }
+                            return@launch
+                        }
+                        is FilesQaOnlineDecision.Allowed -> {
+                            expectedBase = decision.expectedCloudBaseUrl
+                            expectedModel = decision.expectedCloudModel
+                        }
+                    }
+                }
+
                 val provider = orchestrator.activeProvider(modeOverride)
                 val sb = StringBuilder()
                 provider.streamGenerate(
@@ -458,7 +552,9 @@ class FilesQaController(
                         profile = hardwareProfile.value,
                         resetContextBeforeRun = true,
                         modelRole = fileRole,
-                        localModelPathOverride = filesLocalPath.takeIf { mode == FilesQaMode.OFFLINE }
+                        localModelPathOverride = filesLocalPath.takeIf { mode == FilesQaMode.OFFLINE },
+                        expectedCloudBaseUrl = expectedBase,
+                        expectedCloudModel = expectedModel
                     )
                 ).collect { ev ->
                     if (querySeq != mySeq) return@collect
@@ -595,4 +691,61 @@ class FilesQaController(
         }
         return (listOf(entry) + filtered).take(10)
     }
+
+    companion object {
+        const val MAX_PREVIEW_CHARS = 48_000
+    }
+}
+
+internal sealed interface FilesQaOnlineDecision {
+    data object FirewallBlocked : FilesQaOnlineDecision
+    data object IncompleteConfig : FilesQaOnlineDecision
+    data class NeedsApproval(val target: FilesQaCloudTarget) : FilesQaOnlineDecision
+    data class Allowed(val expectedCloudBaseUrl: String, val expectedCloudModel: String) : FilesQaOnlineDecision
+}
+
+internal object FilesQaOnlinePolicy {
+    fun evaluate(
+        firewallBlocked: Boolean,
+        baseUrl: String,
+        roleModel: String,
+        fallbackModel: String,
+        approvedTarget: Pair<String, String>?,
+        question: String,
+        selectedDocIds: Set<Long>?
+    ): FilesQaOnlineDecision {
+        if (firewallBlocked) return FilesQaOnlineDecision.FirewallBlocked
+        val base = baseUrl.trim()
+        val cloudModel = roleModel.trim().ifBlank { fallbackModel.trim() }
+        if (base.isBlank() || cloudModel.isBlank()) return FilesQaOnlineDecision.IncompleteConfig
+        val origin = EndpointOriginPolicy.normalizeOrigin(base)
+        if (approvedTarget != (origin to cloudModel)) {
+            return FilesQaOnlineDecision.NeedsApproval(
+                FilesQaCloudTarget(
+                    baseUrl = base,
+                    origin = origin,
+                    model = cloudModel,
+                    question = question,
+                    selectedDocIds = selectedDocIds
+                )
+            )
+        }
+        return FilesQaOnlineDecision.Allowed(
+            expectedCloudBaseUrl = base,
+            expectedCloudModel = cloudModel
+        )
+    }
+}
+
+internal fun resolveFilesQaLocalModelPath(roleModelPath: String, selectedLocalModelPath: String): String =
+    roleModelPath.ifBlank { selectedLocalModelPath }
+
+internal fun truncateDocumentPreview(raw: String, isArabic: Boolean): String {
+    if (raw.length <= FilesQaController.MAX_PREVIEW_CHARS) return raw
+    val banner = if (isArabic) {
+        "… تم عرض أول ٤٨٬٠٠٠ حرف حفاظاً على الذاكرة. استخدم وضع البحث لتصفّح باقي الفقرات."
+    } else {
+        "… Showing first 48,000 characters to protect memory. Use Search mode to browse all paragraphs."
+    }
+    return raw.take(FilesQaController.MAX_PREVIEW_CHARS) + "\n\n---\n" + banner
 }

@@ -1,5 +1,6 @@
 package com.privagpt.mobile.core.perception
 
+import com.privagpt.mobile.ai.provider.HybridPrivacyBoundary
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -82,5 +83,22 @@ class PrivacyRedactorTest {
         val json = snap.toCompactJson()
         val decoded = ScreenSnapshot.fromJson(json)
         assertEquals(snap, decoded)
+    }
+
+    @Test
+    fun redactsGroqGskApiTokenInTextAndHybridBoundary() {
+        val sample = "My Groq key is gsk_1234567890abcdefGHIJKL99"
+        val (redacted, hit) = PrivacyRedactor.redactText(sample)
+        assertTrue(hit)
+        assertFalse(redacted.orEmpty().contains("gsk_"))
+        assertTrue(redacted.orEmpty().contains(PrivacyRedactor.REDACTED_TOKEN))
+        assertTrue(
+            HybridPrivacyBoundary.containsPrivateMaterial(
+                screenAttached = false,
+                localExcerpts = "",
+                prompt = sample,
+                recentTurns = emptyList()
+            )
+        )
     }
 }

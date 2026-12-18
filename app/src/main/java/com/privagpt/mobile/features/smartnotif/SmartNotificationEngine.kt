@@ -1,5 +1,6 @@
 package com.privagpt.mobile.features.smartnotif
 
+import com.privagpt.mobile.core.perception.PrivacyRedactor
 import java.util.Locale
 
 enum class NotificationPriorityBucket(val label: String, val sortOrder: Int) {
@@ -91,10 +92,19 @@ object SmartNotificationEngine {
             val isSensitive = hasOtp || hasCardOrApi
 
             val bucket = classify(combined, item.packageName.lowercase(Locale.ROOT), hasOtp)
-            val masked = if (maskSensitive && isSensitive) maskSensitiveDigits(item.body) else item.body
+            val safeTitle = if (maskSensitive) {
+                PrivacyRedactor.redactText(maskSensitiveDigits(item.title)).first.orEmpty()
+            } else {
+                item.title
+            }
+            val masked = if (maskSensitive) {
+                PrivacyRedactor.redactText(maskSensitiveDigits(item.body)).first.orEmpty()
+            } else {
+                item.body
+            }
 
             ClassifiedNotification(
-                item = item,
+                item = item.copy(title = safeTitle),
                 bucket = bucket,
                 containsSensitiveOtp = isSensitive,
                 maskedBody = masked
@@ -149,7 +159,7 @@ object SmartNotificationEngine {
         return NotificationPriorityBucket.WORK
     }
 
-    private fun maskSensitiveDigits(body: String): String {
+    internal fun maskSensitiveDigits(body: String): String {
         var out = OTP_PATTERN.replace(body) { match ->
             val digits = match.groupValues[1]
             match.value.replace(digits, "••••••")

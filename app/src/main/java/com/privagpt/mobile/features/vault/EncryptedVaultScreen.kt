@@ -6,6 +6,11 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.PersistableBundle
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -30,13 +35,19 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
@@ -52,40 +63,45 @@ import com.privagpt.mobile.ui.theme.tr
 
 private const val VAULT_PREFS = "privagpt_hardware_vault"
 private const val KEY_VAULT_ENTRIES = "entries_json"
+internal const val VAULT_CLIP_LABEL = "privagpt_vault_secret"
+private const val VAULT_CLIP_CLEAR_DELAY_MS = 60_000L
+
+internal fun buildVaultSecretClip(title: String, secret: String): ClipData =
+    ClipData.newPlainText(VAULT_CLIP_LABEL, secret).apply {
+        description.extras = PersistableBundle().apply {
+            putBoolean("android.content.extra.IS_SENSITIVE", true)
+        }
+    }
 
 @Suppress("DEPRECATION")
-private fun openVaultPrefs(context: Context): SharedPreferences {
-    fun build(): SharedPreferences {
-        val masterKey = MasterKey.Builder(context.applicationContext)
+internal fun tryOpenEncryptedVaultPrefs(
+    context: Context,
+    opener: (Context) -> SharedPreferences = { ctx ->
+        val masterKey = MasterKey.Builder(ctx.applicationContext)
             .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
             .build()
-        return EncryptedSharedPreferences.create(
-            context.applicationContext,
+        EncryptedSharedPreferences.create(
+            ctx.applicationContext,
             VAULT_PREFS,
             masterKey,
             EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
             EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
         )
     }
-    return try {
-        build()
-    } catch (_: Throwable) {
-        context.applicationContext.deleteSharedPreferences(VAULT_PREFS)
-        runCatching { build() }.getOrElse {
-            context.applicationContext.getSharedPreferences("${VAULT_PREFS}_fallback", Context.MODE_PRIVATE)
-        }
-    }
-}
+): Result<SharedPreferences> = runCatching { opener(context) }
 
 @Composable
 fun EncryptedVaultScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val kgm = remember { ctx.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager }
     val hasDeviceLock = remember { kgm?.isDeviceSecure == true }
     var unlocked by remember { mutableStateOf(!hasDeviceLock) }
 
-    val vaultPrefs = remember { openVaultPrefs(ctx) }
-    var entries by remember { mutableStateOf(EncryptedVaultEngine.decodeList(vaultPrefs.getString(KEY_VAULT_ENTRIES, null))) }
+    var openAttempt by remember { mutableIntStateOf(0) }
+    val vaultPrefsResult = remember(openAttempt) { tryOpenEncryptedVaultPrefs(ctx) }
+    val vaultPrefs = vaultPrefsResult.getOrNull()
+    var entries by remember { mutableStateOf<List<VaultEntry>>(emptyList()) }
     var search by remember { mutableStateOf("") }
     var selectedCat by remember { mutableStateOf<VaultCategory?>(null) }
     var revealedIds by remember { mutableStateOf(emptySet<String>()) }
@@ -93,6 +109,40 @@ fun EncryptedVaultScreen(onBack: () -> Unit) {
     var newTitle by remember { mutableStateOf("") }
     var newSecret by remember { mutableStateOf("") }
     var newCategory by remember { mutableStateOf(VaultCategory.API_KEY) }
+
+    DisposableEffect(Unit) {
+        val window = (ctx as? Activity)?.window
+        val hadSecureFlag = window != null &&
+            (window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE) != 0
+        window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        onDispose {
+            if (window != null && !hadSecureFlag) {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, hasDeviceLock) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                revealedIds = emptySet()
+                if (hasDeviceLock) {
+                    entries = emptyList()
+                    unlocked = false
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(unlocked, vaultPrefs) {
+        entries = if (unlocked && vaultPrefs != null) {
+            EncryptedVaultEngine.decodeList(vaultPrefs.getString(KEY_VAULT_ENTRIES, null))
+        } else {
+            emptyList()
+        }
+    }
 
     val unlockLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -102,9 +152,11 @@ fun EncryptedVaultScreen(onBack: () -> Unit) {
         }
     }
 
-    fun persist(next: List<VaultEntry>) {
+    fun persist(next: List<VaultEntry>): Boolean {
+        val prefs = vaultPrefs ?: return false
         entries = next
-        vaultPrefs.edit().putString(KEY_VAULT_ENTRIES, EncryptedVaultEngine.encodeList(next)).apply()
+        prefs.edit().putString(KEY_VAULT_ENTRIES, EncryptedVaultEngine.encodeList(next)).apply()
+        return true
     }
 
     val filtered = remember(entries, search, selectedCat) {
@@ -129,7 +181,29 @@ fun EncryptedVaultScreen(onBack: () -> Unit) {
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (!unlocked) {
+            if (vaultPrefs == null) {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                    modifier = Modifier.themeCardBorder(RoundedCornerShape(18.dp))
+                ) {
+                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            tr(
+                                "تعذّر فتح خزنة التشفير العتادية مؤقتاً. لم تُحذف بياناتك؛ أعد المحاولة بعد فتح قفل الجهاز.",
+                                "Hardware Keystore temporarily unavailable. Your data was not deleted; unlock device and retry."
+                            ),
+                            style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Button(
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = { openAttempt++ }
+                        ) { Text(tr("إعادة المحاولة", "Retry")) }
+                    }
+                }
+            } else if (!unlocked) {
                 Card(
                     shape = RoundedCornerShape(18.dp),
                     colors = CardDefaults.cardColors(containerColor = cyan.copy(alpha = 0.14f)),
@@ -207,14 +281,15 @@ fun EncryptedVaultScreen(onBack: () -> Unit) {
                                         category = newCategory,
                                         updatedAtMs = System.currentTimeMillis()
                                     )
-                                    persist(listOf(item) + entries)
-                                    newTitle = ""
-                                    newSecret = ""
-                                    Toast.makeText(
-                                        ctx,
-                                        if (AppLocale.isArabic()) "تم الحفظ بتشفير AES-256 ✓" else "Saved with AES-256 ✓",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                                    if (persist(listOf(item) + entries)) {
+                                        newTitle = ""
+                                        newSecret = ""
+                                        Toast.makeText(
+                                            ctx,
+                                            if (AppLocale.isArabic()) "تم الحفظ بتشفير AES-256 ✓" else "Saved with AES-256 ✓",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
                                 }
                             ) { Text(tr("🔐 حفظ مشفّر", "🔐 Save Encrypted")) }
                         }
@@ -269,8 +344,24 @@ fun EncryptedVaultScreen(onBack: () -> Unit) {
                                     modifier = Modifier.weight(1f),
                                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                                     onClick = {
-                                        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                        cm?.setPrimaryClip(ClipData.newPlainText(entry.title, entry.secret))
+                                        val appCtx = ctx.applicationContext
+                                        val cm = appCtx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                        cm?.setPrimaryClip(buildVaultSecretClip(entry.title, entry.secret))
+                                        val copiedSecret = entry.secret
+                                        Handler(Looper.getMainLooper()).postDelayed({
+                                            runCatching {
+                                                val current = cm?.primaryClip
+                                                val currentText = current?.takeIf { it.itemCount > 0 }
+                                                    ?.getItemAt(0)?.text?.toString()
+                                                if (current?.description?.label == VAULT_CLIP_LABEL || currentText == copiedSecret) {
+                                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                                                        cm?.clearPrimaryClip()
+                                                    } else {
+                                                        cm?.setPrimaryClip(ClipData.newPlainText("", ""))
+                                                    }
+                                                }
+                                            }
+                                        }, VAULT_CLIP_CLEAR_DELAY_MS)
                                         Toast.makeText(
                                             ctx,
                                             if (AppLocale.isArabic()) "تم نسخ السر ✓" else "Secret copied ✓",

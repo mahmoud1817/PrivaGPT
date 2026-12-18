@@ -8,6 +8,9 @@ import android.content.Intent
 import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import com.privagpt.mobile.PrivaGptApplication
+import com.privagpt.mobile.core.perception.PrivacyRedactor
+import com.privagpt.mobile.core.security.SecureKeyStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.ConcurrentHashMap
@@ -44,6 +47,11 @@ class PrivaNotificationListenerService : NotificationListenerService() {
         if (sbn.isOngoing) return
 
         val notification = sbn.notification ?: return
+        if (notification.visibility == Notification.VISIBILITY_SECRET) return
+        val customBlocked = (applicationContext as? PrivaGptApplication)?.container?.keyStore?.customBlockedPackages
+            ?: getSharedPreferences(SecureKeyStore.PUBLIC_PREFS, Context.MODE_PRIVATE)
+                .getStringSet("custom_blocked_pkgs", emptySet()).orEmpty()
+        if (PrivacyRedactor.isSensitivePackage(sbn.packageName, customBlocked)) return
         val extras = notification.extras ?: return
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
         val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim().orEmpty()

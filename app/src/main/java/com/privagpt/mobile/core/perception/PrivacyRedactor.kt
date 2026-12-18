@@ -47,7 +47,7 @@ object PrivacyRedactor {
         """(?i)\b(otp|code|verification|pin|رمز|تحقق|تأكيد)\b[^\d\n]{0,20}(\d{4,8})\b"""
     )
     private val API_TOKEN_REGEX = Regex(
-        """\b(sk-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{20,}|AQ\.[0-9A-Za-z_-]{20,}|ghp_[A-Za-z0-9]{20,}|Bearer\s+[A-Za-z0-9._-]{16,})\b"""
+        """\b(sk-[A-Za-z0-9_-]{16,}|gsk_[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{20,}|AQ\.[0-9A-Za-z_-]{20,}|ghp_[A-Za-z0-9]{20,}|Bearer\s+[A-Za-z0-9._-]{16,})\b"""
     )
 
     fun isPasswordInputType(inputType: Int): Boolean {

@@ -13,8 +13,12 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import java.io.RandomAccessFile
+import java.util.concurrent.atomic.AtomicInteger
 
 class OpenAiStreamTest {
     private val token = """data: {"choices":[{"delta":{"content":"x"}}]}"""
@@ -84,6 +88,89 @@ class OpenAiStreamTest {
         val events = stream(listOf(token, """data: {"error":{"message":"fixture"}}""", "data: [DONE]"))
         assertTrue(events.last() is AiStreamEvent.Error)
         assertTrue(events.none { it is AiStreamEvent.Completed })
+    }
+
+    @Test fun streamChatDoesNotSilentlySubstituteGeminiFallbackOn404Or429() {
+        val seenModels = mutableListOf<String>()
+        val requestCount = AtomicInteger(0)
+        val events = ServerSocket(0, 4, InetAddress.getByName("127.0.0.1")).use { server ->
+            server.soTimeout = 5000
+            runBlocking {
+                val serverJob = launch(Dispatchers.IO) {
+                    repeat(3) {
+                        val socket = runCatching { server.accept() }.getOrNull() ?: return@launch
+                        socket.use { s ->
+                            requestCount.incrementAndGet()
+                            s.soTimeout = 5000
+                            val reader = s.getInputStream().bufferedReader(Charsets.US_ASCII)
+                            val headers = generateSequence { reader.readLine() }.takeWhile { it.isNotEmpty() }.toList()
+                            val length = headers.first { it.startsWith("Content-Length:", ignoreCase = true) }
+                                .substringAfter(':').trim().toInt()
+                            val buf = CharArray(length)
+                            var read = 0
+                            while (read < length) {
+                                val n = reader.read(buf, read, length - read)
+                                if (n < 0) break
+                                read += n
+                            }
+                            val reqBody = String(buf, 0, read)
+                            Regex(""""model"\s*:\s*"([^"]+)"""").find(reqBody)?.groupValues?.get(1)?.let {
+                                seenModels.add(it)
+                            }
+                            val errBody = """{"error":{"message":"rate limit exceeded"}}"""
+                            val resp = "HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nContent-Length: ${errBody.length}\r\nConnection: close\r\n\r\n$errBody"
+                            s.getOutputStream().apply {
+                                write(resp.toByteArray(Charsets.US_ASCII))
+                                flush()
+                            }
+                        }
+                    }
+                }
+                val result = withTimeout(10_000) {
+                    newLoopbackTestClient().streamChat(
+                        baseUrl = "http://127.0.0.1:${server.localPort}",
+                        apiKey = "",
+                        model = "custom-pinned-model",
+                        systemPrompt = "",
+                        userPrompt = "hello"
+                    ).toList()
+                }
+                serverJob.cancel()
+                result
+            }
+        }
+        assertTrue(events.last() is AiStreamEvent.Error)
+        assertTrue(requestCount.get() >= 1)
+        assertTrue(seenModels.isNotEmpty())
+        assertTrue(
+            "Model must never silently switch to GEMINI_FALLBACK_MODEL",
+            seenModels.all { it == "custom-pinned-model" }
+        )
+        assertFalse(seenModels.any { it == OpenAiCompatibleClient.GEMINI_FALLBACK_MODEL })
+    }
+
+    @Test fun oversizedImageRejectedBeforeReadBytesOom() {
+        val oversized = File.createTempFile("privagpt_oversized_", ".jpg")
+        try {
+            RandomAccessFile(oversized, "rw").use { raf ->
+                raf.setLength(OpenAiCompatibleClient.MAX_IMAGE_UPLOAD_BYTES + 1L)
+            }
+            val events = runBlocking {
+                newLoopbackTestClient().streamChat(
+                    baseUrl = "http://127.0.0.1:1",
+                    apiKey = "",
+                    model = "vision-model",
+                    systemPrompt = "",
+                    userPrompt = "describe",
+                    imageJpegFile = oversized
+                ).toList()
+            }
+            assertEquals(1, events.size)
+            val err = events.single() as AiStreamEvent.Error
+            assertTrue(err.message.contains("8 MiB"))
+        } finally {
+            oversized.delete()
+        }
     }
 }
 

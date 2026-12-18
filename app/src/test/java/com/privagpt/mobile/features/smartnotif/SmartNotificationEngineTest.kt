@@ -88,4 +88,25 @@ class SmartNotificationEngineTest {
         assertTrue(empty.classified.isEmpty())
         assertTrue(empty.headlineDigest.contains("No notifications"))
     }
+
+    @Test
+    fun masksOtpAndTokensInNotificationTitleAsWellAsBody() {
+        val item = CapturedNotificationItem(
+            id = "otp-title-1",
+            packageName = "com.example.sms",
+            appLabel = "Messages",
+            title = "Your OTP code is 987654",
+            body = "Backup key gsk_1234567890abcdefGHIJKL99",
+            timestampMs = 10_000L
+        )
+        val summary = SmartNotificationEngine.analyzeNotifications(listOf(item), maskSensitive = true)
+        val entry = summary.classified.single()
+        assertFalse("OTP must not leak in classified title", entry.item.title.contains("987654"))
+        assertFalse("Token must not leak in classified body", entry.maskedBody.contains("gsk_"))
+        assertFalse("OTP must not leak in headlineDigest", summary.headlineDigest.contains("987654"))
+
+        val md = SmartNotificationEngine.formatMarkdownDigest(summary, "2026-12-18 12:00")
+        assertFalse("OTP must not leak in markdown digest", md.contains("987654"))
+        assertFalse("Token must not leak in markdown digest", md.contains("gsk_"))
+    }
 }

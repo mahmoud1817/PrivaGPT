@@ -86,6 +86,7 @@ import com.privagpt.mobile.ai.provider.ProviderErrorClassifier
 import com.privagpt.mobile.core.security.EndpointOriginPolicy
 import com.privagpt.mobile.core.hardware.PreferredAiMode
 import com.privagpt.mobile.core.LanguageCatalog
+import com.privagpt.mobile.core.perception.ScreenSnapshot
 import com.privagpt.mobile.features.photostudio.BitmapStudioProcessor
 import com.privagpt.mobile.service.accessibility.PrivaAccessibilityService
 import com.privagpt.mobile.service.overlay.OverlayComposeLifecycleOwner
@@ -108,6 +109,16 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
+
+internal fun canUploadScreenTranslateImage(
+    a11yConnected: Boolean,
+    snap: ScreenSnapshot?,
+    userConfirmedUnverifiedScreen: Boolean
+): Boolean {
+    if (snap != null && (snap.blockedApp || snap.redactedCount > 0)) return false
+    if (!a11yConnected || snap == null) return userConfirmedUnverifiedScreen
+    return true
+}
 
 /**
  * Draggable translation overlay. Dictionary and configured model use identical fresh text
@@ -140,10 +151,16 @@ class ScreenTranslateOverlayService : Service() {
     private var targetLang by mutableStateOf("Arabic")
     private var sourceLang by mutableStateOf<String?>(null)
     private var pendingText by mutableStateOf<ReviewedTranslation?>(null)
+    private var pendingUnverifiedImage by mutableStateOf<UnverifiedImageDisclosure?>(null)
+    private var unverifiedImageConfirmed by mutableStateOf(false)
     private var needsModelSetup by mutableStateOf(false)
     private data class ReviewedTranslation(
         val mode: CaptureMode, val snapshot: ScreenTranslationResult,
         val source: String?, val cloudBase: String
+    )
+    private data class UnverifiedImageDisclosure(
+        val cloudBase: String,
+        val visionModel: String
     )
     private var statusHint by mutableStateOf("اختار نوع الترجمة")
     private var result by mutableStateOf<ScreenTranslationResult?>(null)
@@ -258,15 +275,21 @@ class ScreenTranslateOverlayService : Service() {
 
     private enum class CaptureMode { DICTIONARY, LOCAL_TEXT, CLOUD_TEXT, GOOGLE, CLOUD_IMAGE }
 
-    private fun triggerCaptureAndTranslate(mode: CaptureMode) {
+    private fun triggerCaptureAndTranslate(
+        mode: CaptureMode,
+        userConfirmedUnverifiedScreen: Boolean = unverifiedImageConfirmed
+    ) {
         if (isWorking) return
         val container = (application as PrivaGptApplication).container
         val language = targetLang
         val cloudBaseUrl = container.keyStore.apiBaseUrl
+        val resolvedVisionModel = container.keyStore.cloudModelForRole(ModelRole.VISION, cloudBaseUrl)
+            .ifBlank { container.keyStore.apiModel.trim() }
         expanded = true
         isWorking = true
         result = null
         pendingText = null
+        pendingUnverifiedImage = null
         needsModelSetup = false
         val source = sourceLang
         statusHint = "جارٍ التقاط المحتوى…"
@@ -274,13 +297,30 @@ class ScreenTranslateOverlayService : Service() {
         translateJob = serviceScope.launch {
             try {
                 if (mode == CaptureMode.CLOUD_IMAGE) {
-                    val canShareScreen = PrivaAccessibilityService.instance.value?.captureSnapshot(
+                    if (PrivacyFirewall.isBlocked()) {
+                        withContext(Dispatchers.Main) {
+                            statusHint = "الوضع المحلي فقط يمنع إرسال صورة الشاشة للسحابة"
+                        }
+                        return@launch
+                    }
+                    val a11y = PrivaAccessibilityService.instance.value
+                    val snap = a11y?.captureSnapshot(
                         redactSensitive = true,
                         customBlockedPackages = container.keyStore.customBlockedPackages,
                         excludeOwnApp = true
-                    )?.blockedApp != true
-                    if (!canShareScreen) {
+                    )
+                    if (snap != null && (snap.blockedApp || snap.redactedCount > 0)) {
                         withContext(Dispatchers.Main) { statusHint = "هذا المحتوى محمي ولن يُرسل" }
+                        return@launch
+                    }
+                    if (!canUploadScreenTranslateImage(a11y != null, snap, userConfirmedUnverifiedScreen)) {
+                        withContext(Dispatchers.Main) {
+                            pendingUnverifiedImage = UnverifiedImageDisclosure(
+                                cloudBase = cloudBaseUrl,
+                                visionModel = resolvedVisionModel.ifBlank { "—" }
+                            )
+                            statusHint = "خدمة إمكانية الوصول غير مفعّلة للتحقق من الشاشة"
+                        }
                         return@launch
                     }
                     val profile = container.refreshHardwareProfile()
@@ -326,12 +366,14 @@ class ScreenTranslateOverlayService : Service() {
                                 screenshotFile = file,
                                 modeOverride = PreferredAiMode.CLOUD_OPENAI,
                                 modelRole = ModelRole.VISION,
-                                expectedCloudBaseUrl = cloudBaseUrl
+                                expectedCloudBaseUrl = cloudBaseUrl,
+                                expectedCloudModel = resolvedVisionModel
                             )
                         )
                         val lines = raw.lineSequence().filter { it.contains("=>") }.joinToString("\n")
                         val translated = ScreenTranslatorEngine.parseVisionTranslationLines(lines, language)
                         withContext(Dispatchers.Main) {
+                            unverifiedImageConfirmed = false
                             result = translated.takeIf { it.blocks.isNotEmpty() }
                             statusHint = if (result == null) "الصورة مفيهاش نص مقروء في النتيجة" else "تمت قراءة وترجمة الصورة"
                         }
@@ -751,6 +793,29 @@ class ScreenTranslateOverlayService : Service() {
                                             .putExtra(MainActivity.EXTRA_OPEN_MODELS, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                         if (runCatching { startActivity(settings) }.isSuccess) expanded = false
                                     }) { Text("إعداد النماذج") }
+                                }
+                                pendingUnverifiedImage?.takeUnless { chooseLanguage }?.let { disclosure ->
+                                    Text(
+                                        "تنبيه خصوصية: خدمة إمكانية الوصول غير مفعّلة للتحقق من وجود بيانات حساسة على الشاشة. " +
+                                            "سيتم إرسال لقطة الشاشة إلى ${EndpointOriginPolicy.normalizeOrigin(disclosure.cloudBase)} " +
+                                            "(${disclosure.visionModel}).",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Button(onClick = {
+                                            pendingUnverifiedImage = null
+                                            unverifiedImageConfirmed = true
+                                            triggerCaptureAndTranslate(CaptureMode.CLOUD_IMAGE, userConfirmedUnverifiedScreen = true)
+                                        }) {
+                                            Text("تأكيد إرسال الصورة")
+                                        }
+                                        TextButton(onClick = {
+                                            pendingUnverifiedImage = null
+                                            unverifiedImageConfirmed = false
+                                            statusHint = "تم إلغاء إرسال صورة الشاشة"
+                                        }) { Text("إلغاء") }
+                                    }
                                 }
                                 pendingText?.takeUnless { chooseLanguage }?.let { review ->
                                     Text(

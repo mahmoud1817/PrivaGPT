@@ -114,7 +114,7 @@ class CloudOpenAiProvider(
             supportsToolCalling = true,
             supportsConstrainedDecoding = false,
             supportsVision = looksVisionCapable(modelLower),
-            supportsAudio = base.contains("generativelanguage.googleapis.com", ignoreCase = true) ||
+            supportsAudio = com.privagpt.mobile.core.security.GeminiStudioEndpoint.isGoogleOrigin(base) ||
                 modelLower.contains("gemini") || modelLower.contains("audio"),
             contextLimit = 32_768,
             streaming = true,
@@ -150,15 +150,12 @@ class CloudOpenAiProvider(
         val apiKey = keyStore.getApiKeyForUrl(base)
         val model = request.modelRole?.let { keyStore.cloudModelForRole(it, base) }?.takeIf(String::isNotBlank)
             ?: keyStore.apiModel
-        if (request.expectedCloudModel != null) {
-            val effectiveBase = OpenAiCompatibleClient.resolveEffectiveEndpoint(base, apiKey).first
-            if (EndpointOriginPolicy.normalizeOrigin(effectiveBase) != EndpointOriginPolicy.normalizeOrigin(base)) {
-                // Legacy key-based provider inference may not redirect an explicitly approved file turn.
-                return flow { emit(AiStreamEvent.Error(AppLocale.pick(
-                    "المفتاح لا يطابق المزود الذي وافقت عليه. اختر المزود الصحيح وأعد الإرسال.",
-                    "The key does not match the approved provider. Select the correct provider and send again."
-                ))) }
-            }
+        val effectiveBase = OpenAiCompatibleClient.resolveEffectiveEndpoint(base, apiKey).first
+        if (EndpointOriginPolicy.normalizeOrigin(effectiveBase) != EndpointOriginPolicy.normalizeOrigin(base)) {
+            return flow { emit(AiStreamEvent.Error(AppLocale.pick(
+                "المفتاح لا يطابق المزود الذي وافقت عليه. اختر المزود الصحيح وأعد الإرسال.",
+                "The key does not match the approved provider. Select the correct provider and send again."
+            ))) }
         }
         if (request.expectedCloudModel != null && model != request.expectedCloudModel) {
             return flow { emit(AiStreamEvent.Error(AppLocale.pick(

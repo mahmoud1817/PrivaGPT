@@ -3,6 +3,10 @@ package com.privagpt.mobile.features.superhub
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.view.WindowManager
+import java.io.File
+import java.security.MessageDigest
+import java.util.UUID
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -131,11 +135,18 @@ class SuperToolActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
         if (handleDispatchTrampoline(intent)) return
-        activeToolState = SuperToolId.fromId(intent?.getStringExtra(EXTRA_OPEN_TOOL_ID))
+        activeToolState = resolveAuthorizedTool(this, intent)
 
         setContent {
             PrivaGptTheme {
                 val themeSpec = LocalThemeSpec.current
+                LaunchedEffect(activeToolState) {
+                    if (activeToolState == SuperToolId.ENCRYPTED_VAULT) {
+                        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    } else {
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    }
+                }
                 LaunchedEffect(themeSpec.isLight) {
                     val barStyle = if (themeSpec.isLight) {
                         SystemBarStyle.light(
@@ -184,14 +195,14 @@ class SuperToolActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (handleDispatchTrampoline(intent)) return
-        activeToolState = SuperToolId.fromId(intent.getStringExtra(EXTRA_OPEN_TOOL_ID))
+        activeToolState = resolveAuthorizedTool(this, intent)
     }
 
     private fun handleDispatchTrampoline(intent: Intent?): Boolean {
         val rawShortcut = intent?.getStringExtra(EXTRA_DISPATCH_SHORTCUT)?.trim().orEmpty()
         if (rawShortcut.isBlank()) return false
-        val action = ShortcutTargetAction.fromPref(rawShortcut, ShortcutTargetAction.DISABLED)
-        if (action != ShortcutTargetAction.DISABLED) {
+        val action = resolveAuthorizedShortcutAction(this, intent)
+        if (action != null && action != ShortcutTargetAction.DISABLED) {
             ShortcutDispatcher.dispatch(this, action)
         }
         finish()
@@ -201,12 +212,76 @@ class SuperToolActivity : ComponentActivity() {
     companion object {
         const val EXTRA_OPEN_TOOL_ID = "extra_open_tool_id"
         const val EXTRA_DISPATCH_SHORTCUT = "extra_dispatch_shortcut"
+        const val EXTRA_INTERNAL_AUTH = "extra_privagpt_internal_auth"
+
+        private val EXTERNAL_SHORTCUT_ALLOWLIST = setOf(
+            SuperToolId.CIRCLE_TO_SEARCH,
+            SuperToolId.ASSISTANT_SHORTCUTS,
+            SuperToolId.WIDGETS_GALLERY
+        )
+
+        @Synchronized
+        fun internalAuthToken(context: Context): String =
+            internalAuthTokenInDir(context.applicationContext.noBackupFilesDir)
+
+        @Synchronized
+        internal fun internalAuthTokenInDir(dir: File): String {
+            val file = File(dir, "internal_activity_token")
+            if (file.isFile) {
+                val existing = runCatching { file.readText().trim() }.getOrDefault("")
+                if (existing.length >= 32) return existing
+            }
+            val generated = UUID.randomUUID().toString() + UUID.randomUUID().toString()
+            runCatching {
+                dir.mkdirs()
+                file.writeText(generated)
+            }
+            return generated
+        }
+
+        fun attachInternalAuth(context: Context, intent: Intent): Intent =
+            intent.putExtra(EXTRA_INTERNAL_AUTH, internalAuthToken(context))
+
+        fun hasValidInternalAuth(context: Context, intent: Intent?): Boolean =
+            tokensMatch(intent?.getStringExtra(EXTRA_INTERNAL_AUTH).orEmpty(), internalAuthToken(context))
+
+        internal fun tokensMatch(supplied: String, expected: String): Boolean =
+            supplied.isNotBlank() &&
+                MessageDigest.isEqual(
+                    supplied.toByteArray(Charsets.UTF_8),
+                    expected.toByteArray(Charsets.UTF_8)
+                )
+
+        internal fun resolveAuthorizedTool(context: Context, intent: Intent?): SuperToolId? =
+            resolveAuthorizedToolId(
+                rawToolId = intent?.getStringExtra(EXTRA_OPEN_TOOL_ID),
+                hasValidAuth = hasValidInternalAuth(context, intent)
+            )
+
+        internal fun resolveAuthorizedToolId(rawToolId: String?, hasValidAuth: Boolean): SuperToolId? {
+            val requested = SuperToolId.fromId(rawToolId) ?: return null
+            return if (hasValidAuth || requested in EXTERNAL_SHORTCUT_ALLOWLIST) requested else null
+        }
+
+        internal fun resolveAuthorizedShortcutAction(context: Context, intent: Intent?): ShortcutTargetAction? =
+            resolveAuthorizedShortcut(
+                rawShortcut = intent?.getStringExtra(EXTRA_DISPATCH_SHORTCUT),
+                hasValidAuth = hasValidInternalAuth(context, intent)
+            )
+
+        internal fun resolveAuthorizedShortcut(rawShortcut: String?, hasValidAuth: Boolean): ShortcutTargetAction? {
+            val clean = rawShortcut?.trim().orEmpty()
+            if (clean.isBlank() || !hasValidAuth) return null
+            return ShortcutTargetAction.fromPref(clean, ShortcutTargetAction.DISABLED)
+                .takeIf { it != ShortcutTargetAction.DISABLED }
+        }
 
         fun launch(context: Context, tool: SuperToolId) {
             context.startActivity(
                 Intent(context, SuperToolActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                     putExtra(EXTRA_OPEN_TOOL_ID, tool.id)
+                    attachInternalAuth(context, this)
                 }
             )
         }

@@ -54,9 +54,13 @@ import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import com.privagpt.mobile.PrivaGptApplication
 import com.privagpt.mobile.ai.common.AiStreamEvent
+import com.privagpt.mobile.ai.orchestrator.AgentScreenSafety
+import com.privagpt.mobile.core.hardware.PreferredAiMode
 import com.privagpt.mobile.core.perception.PrivacyRedactor
 import com.privagpt.mobile.core.perception.ScreenContextBus
 import com.privagpt.mobile.core.perception.ScreenSnapshot
+import com.privagpt.mobile.core.privacy.PrivacyFirewall
+import com.privagpt.mobile.features.superhub.SuperToolActivity
 import com.privagpt.mobile.service.accessibility.PrivaAccessibilityService
 import com.privagpt.mobile.ui.theme.PrivaGptTheme
 import com.privagpt.mobile.ui.theme.PrivaIcons
@@ -125,11 +129,21 @@ class ProcessTextActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         tts = TextToSpeech(this, this)
 
         val container = (application as PrivaGptApplication).container
-        val isUniversal = intent?.getBooleanExtra(EXTRA_UNIVERSAL_WRITING, false) == true
+        val hasInternalAuth = SuperToolActivity.hasValidInternalAuth(this, intent)
+        val isUniversal = hasInternalAuth && intent?.getBooleanExtra(EXTRA_UNIVERSAL_WRITING, false) == true
         val initialText = intent?.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString().orEmpty()
         val isReadOnly = intent?.getBooleanExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true) ?: true
-        val screenSnap = intent?.getStringExtra(EXTRA_SCREEN_SNAPSHOT_JSON)?.let { ScreenSnapshot.fromJson(it) }
-            ?: ScreenContextBus.latestSnapshot.value
+        val candidateSnap = if (hasInternalAuth) {
+            intent?.getStringExtra(EXTRA_SCREEN_SNAPSHOT_JSON)?.let { ScreenSnapshot.fromJson(it) }
+                ?: ScreenContextBus.latestSnapshot.value
+        } else {
+            null
+        }
+        val screenSnap = AgentScreenSafety.fresh(
+            candidateSnap,
+            System.currentTimeMillis(),
+            container.keyStore.customBlockedPackages
+        )
 
         setContent {
             PrivaGptTheme {
@@ -186,16 +200,29 @@ class ProcessTextActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
                     activeJob = scope.launch {
                         try {
+                            val isCloudMode = container.keyStore.activeAiMode != PreferredAiMode.LOCAL_GGUF
+                            if (isCloudMode && PrivacyFirewall.isBlocked()) {
+                                errorMessage = "Local-only Privacy Firewall is active. Cloud AI transform blocked."
+                                isGenerating = false
+                                return@launch
+                            }
                             val profile = container.refreshHardwareProfile()
+                            val safeScreenText = if (useScreen && screenSnap != null) {
+                                val rawScreen = screenSnap.toPlainReadableText().take(1200)
+                                if (isCloudMode) PrivacyRedactor.redactText(rawScreen).first.orEmpty() else rawScreen
+                            } else ""
+                            val safeSource = if (source.isNotBlank()) {
+                                if (isCloudMode) PrivacyRedactor.redactText(source).first.orEmpty() else source
+                            } else ""
                             val fullPrompt = buildString {
                                 appendLine(instruction)
-                                if (useScreen && screenSnap != null) {
+                                if (safeScreenText.isNotBlank()) {
                                     appendLine("\nVISIBLE CONVERSATION / SCREEN CONTEXT:")
-                                    appendLine(screenSnap.toPlainReadableText().take(1200))
+                                    appendLine(safeScreenText)
                                 }
-                                if (source.isNotBlank()) {
+                                if (safeSource.isNotBlank()) {
                                     appendLine("\nDRAFT / SELECTED TEXT:")
-                                    append(source)
+                                    append(safeSource)
                                 }
                             }
                             val sb = StringBuilder()
@@ -204,7 +231,8 @@ class ProcessTextActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                 profile = profile,
                                 screenSnapshot = null,
                                 includeRag = false,
-                                includeTools = false
+                                includeTools = false,
+                                expectedCloudBaseUrl = if (isCloudMode) container.keyStore.apiBaseUrl else null
                             ).collect { ev ->
                                 if (transformSeq != myRunId) return@collect
                                 when (ev) {
@@ -496,6 +524,21 @@ class ProcessTextActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                                     } else {
                                                         delay(320)
                                                     }
+                                                    val fgPkg = a11y?.getForegroundPackage(excludeOwnApp = true).orEmpty()
+                                                    if (fgPkg.isNotBlank() && PrivacyRedactor.isSensitivePackage(
+                                                            fgPkg,
+                                                            container.keyStore.customBlockedPackages
+                                                        )
+                                                    ) {
+                                                        withContext(Dispatchers.Main) {
+                                                            Toast.makeText(
+                                                                appCtx,
+                                                                "Blocked: protected or sensitive app",
+                                                                Toast.LENGTH_SHORT
+                                                            ).show()
+                                                        }
+                                                        return@launch
+                                                    }
                                                     val res = container.shizukuExecutor.executeBuiltInTool(
                                                         "input_text",
                                                         mapOf("text" to textToInject)
@@ -534,5 +577,17 @@ class ProcessTextActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     companion object {
         const val EXTRA_UNIVERSAL_WRITING = "universal_writing"
         const val EXTRA_SCREEN_SNAPSHOT_JSON = "screen_snapshot_json"
+
+        fun createUniversalIntent(context: Context, draftText: String = "", snapshotJson: String? = null): Intent =
+            Intent(context, ProcessTextActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                putExtra(EXTRA_UNIVERSAL_WRITING, true)
+                putExtra(Intent.EXTRA_PROCESS_TEXT, draftText)
+                putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, false)
+                if (!snapshotJson.isNullOrBlank()) {
+                    putExtra(EXTRA_SCREEN_SNAPSHOT_JSON, snapshotJson)
+                }
+                SuperToolActivity.attachInternalAuth(context, this)
+            }
     }
 }

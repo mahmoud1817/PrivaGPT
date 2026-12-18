@@ -208,7 +208,8 @@ fun SmartNotificationScreen(
                                     profile = profile,
                                     screenSnapshot = null,
                                     includeRag = false,
-                                    includeTools = false
+                                    includeTools = false,
+                                    modeOverride = com.privagpt.mobile.core.hardware.PreferredAiMode.LOCAL_GGUF
                                 ).collect { ev ->
                                     when (ev) {
                                         is AiStreamEvent.Token -> {
@@ -227,7 +228,7 @@ fun SmartNotificationScreen(
                                 if (err != null && aiSummary.isBlank()) {
                                     errorBanner = ChatErrorFormatter.formatProviderError(
                                         rawError = err,
-                                        mode = container.keyStore.activeAiMode,
+                                        mode = com.privagpt.mobile.core.hardware.PreferredAiMode.LOCAL_GGUF,
                                         baseUrl = container.keyStore.apiBaseUrl,
                                         model = container.keyStore.apiModel
                                     )

@@ -15,12 +15,16 @@ import com.privagpt.mobile.core.hardware.PreferredAiMode
 import com.privagpt.mobile.ui.theme.AppLocale
 import com.privagpt.mobile.ui.theme.localizedTitle
 import com.privagpt.mobile.MainActivity
+import com.privagpt.mobile.core.perception.PrivacyRedactor
+import com.privagpt.mobile.core.privacy.PrivacyFirewall
 import com.privagpt.mobile.core.security.SecureKeyStore
 import com.privagpt.mobile.features.assistanttrigger.AssistantPopupActivity
 import com.privagpt.mobile.features.assistanttrigger.ShortcutTargetAction
 import com.privagpt.mobile.features.smartnotif.PrivaNotificationListenerService
+import com.privagpt.mobile.features.smartnotif.SmartNotificationEngine
 import com.privagpt.mobile.features.superhub.SuperToolActivity
 import com.privagpt.mobile.features.superhub.SuperToolId
+import com.privagpt.mobile.features.vault.VAULT_CLIP_LABEL
 
 /** Shared PendingIntent & telemetry helpers for all PrivaGPT Home Screen Widgets. */
 object WidgetDataHelper {
@@ -69,6 +73,7 @@ object WidgetDataHelper {
             Intent(context, SuperToolActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                 putExtra(SuperToolActivity.EXTRA_OPEN_TOOL_ID, tool.id)
+                SuperToolActivity.attachInternalAuth(context, this)
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -80,6 +85,7 @@ object WidgetDataHelper {
             Intent(context, SuperToolActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                 putExtra(SuperToolActivity.EXTRA_DISPATCH_SHORTCUT, action.name)
+                SuperToolActivity.attachInternalAuth(context, this)
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -131,23 +137,42 @@ object WidgetDataHelper {
     }
 
     fun readLatestClipboardOrPinnedNote(context: Context): String {
+        val prompt = AppLocale.localizedContext(context).getString(R.string.widget_note_prompt)
         val prefs = context.getSharedPreferences(SecureKeyStore.PUBLIC_PREFS, Context.MODE_PRIVATE)
         val pinned = prefs.getString("widget_pinned_note_preview", null)?.trim()
-        if (!pinned.isNullOrBlank()) return pinned
-        val clip = runCatching {
+        if (!pinned.isNullOrBlank()) return PrivacyRedactor.redactText(pinned).first.orEmpty().ifBlank { prompt }
+        if (PrivacyFirewall.isBlocked()) return prompt
+        val primaryClip = runCatching {
             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
-        }.getOrNull()
-        return clip?.take(120)?.takeIf { it.isNotBlank() }
-            ?: AppLocale.localizedContext(context).getString(R.string.widget_note_prompt)
+            cm.primaryClip
+        }.getOrNull() ?: return prompt
+        if (primaryClip.itemCount <= 0 ||
+            PrivacyRedactor.isClipboardMarkedSensitive(primaryClip) ||
+            primaryClip.description?.label == VAULT_CLIP_LABEL
+        ) {
+            return prompt
+        }
+        val raw = runCatching {
+            primaryClip.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
+        }.getOrNull().orEmpty()
+        val redacted = PrivacyRedactor.redactText(raw).first.orEmpty().trim()
+        return redacted.take(120).takeIf { it.isNotBlank() } ?: prompt
     }
 
     fun readDailyBriefLines(context: Context): Pair<String, String> {
         val strings = AppLocale.localizedContext(context)
+        val prefs = context.getSharedPreferences(SecureKeyStore.PUBLIC_PREFS, Context.MODE_PRIVATE)
+        val blocked = prefs.getStringSet("custom_blocked_pkgs", emptySet()).orEmpty()
         val captured = PrivaNotificationListenerService.captured.value
+            .filter { !PrivacyRedactor.isSensitivePackage(it.packageName, blocked) }
         val top = captured.firstOrNull()
         val alertLine = if (top == null) strings.getString(R.string.widget_brief_no_alerts)
-            else strings.getString(R.string.widget_brief_alert_count, captured.size, top.appLabel, top.title.take(28))
+        else {
+            val safeTitle = SmartNotificationEngine.maskSensitiveDigits(
+                PrivacyRedactor.redactText(top.title).first.orEmpty()
+            )
+            strings.getString(R.string.widget_brief_alert_count, captured.size, top.appLabel, safeTitle.take(28))
+        }
         return alertLine to strings.getString(R.string.widget_brief_files)
     }
 
