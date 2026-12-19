@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -40,6 +41,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -1416,10 +1418,16 @@ fun ChatScreen(
     }
 
     if (showModelSheet) {
+        val isFetchingCloudModels by vm.isFetchingCloudModels.collectAsState()
+        val discoveredCloudModels by vm.discoveredCloudModels.collectAsState()
+        var showChatCloudModelPicker by remember { mutableStateOf(false) }
+        var chatCloudModelFilter by remember { mutableStateOf("") }
+
         ModalBottomSheet(onDismissRequest = { showModelSheet = false }) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -1505,189 +1513,280 @@ fun ChatScreen(
                     }
                 }
 
-                when (config.activeMode) {
-                    PreferredAiMode.CLOUD_OPENAI, PreferredAiMode.HYBRID_LOCAL_CLOUD -> {
-                        val activeOrigin = EndpointOriginPolicy.normalizeOrigin(config.baseUrl)
-                        val activePreset = ApiPreset.entries.firstOrNull {
-                            EndpointOriginPolicy.normalizeOrigin(it.baseUrl) == activeOrigin
-                        }
-                        val hasKeyForOrigin = activeOrigin in config.configuredOrigins
+                if (config.activeMode == PreferredAiMode.CLOUD_OPENAI || config.activeMode == PreferredAiMode.HYBRID_LOCAL_CLOUD) {
+                    val activeOrigin = EndpointOriginPolicy.normalizeOrigin(config.baseUrl)
+                    val isGemini = com.privagpt.mobile.core.security.GeminiStudioEndpoint.isGoogleOrigin(config.baseUrl)
+                    val isLan = !isGemini && com.privagpt.mobile.ai.provider.ProviderErrorClassifier.isLocalOrLanUrl(config.baseUrl)
+                    val hasKeyForOrigin = activeOrigin in config.configuredOrigins
 
-                        Text(
-                            tr("مزوّد السحابة", "Cloud Provider"),
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            ApiPreset.entries.forEach { preset ->
-                                val presetOrigin = EndpointOriginPolicy.normalizeOrigin(preset.baseUrl)
-                                val isSelected = presetOrigin == activeOrigin
-                                val hasKey = presetOrigin in config.configuredOrigins
-                                FilterChip(
-                                    selected = isSelected,
-                                    onClick = { vm.applyApiPreset(preset) },
-                                    label = {
-                                        Text(
-                                            if (hasKey) "✓ ${preset.displayName}" else preset.displayName,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
+                    Text(
+                        tr("المزوّد السحابي / الشبكة المحلية", "Cloud / LAN Provider"),
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val hasGeminiKey = EndpointOriginPolicy.normalizeOrigin(ApiPreset.GEMINI_OPENAI.baseUrl) in config.configuredOrigins
+                        FilterChip(
+                            selected = isGemini,
+                            onClick = { vm.applyApiPreset(ApiPreset.GEMINI_OPENAI) },
+                            label = {
+                                Text(
+                                    if (hasGeminiKey) "✓ Google AI Studio (Gemini)" else "✨ Google AI Studio (Gemini)",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                        }
-
-                        if (!hasKeyForOrigin && activePreset != ApiPreset.LOCAL_OLLAMA) {
-                            Text(
-                                tr(
-                                    "لا يوجد مفتاح API محفوظ لهذا النطاق (${activePreset?.displayName ?: activeOrigin}). أضفه من إعدادات المحرك.",
-                                    "No API key saved for this origin (${activePreset?.displayName ?: activeOrigin}). Add one in Engine Settings."
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error
-                            )
-                        }
-
-                        Text(
-                            text = config.apiModel.ifBlank {
-                                tr("لم يُضبط معرّف النموذج.", "No model ID configured.")
-                            },
-                            style = MaterialTheme.typography.bodyMedium
                         )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Button(
-                                modifier = Modifier.fillMaxWidth(),
-                                onClick = {
-                                    showModelSheet = false
-                                    onOpenEngineSettings()
-                                }
-                            ) {
-                                Text(tr("إعدادات السحابة والمفتاح", "Cloud & API Key Settings"))
+                        FilterChip(
+                            selected = isLan,
+                            onClick = { vm.applyApiPreset(ApiPreset.LOCAL_OLLAMA) },
+                            label = {
+                                Text(
+                                    tr("🏠 خادم خاص / LAN", "🏠 Private / LAN"),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
-                        }
+                        )
+                        FilterChip(
+                            selected = !isGemini && !isLan,
+                            onClick = {
+                                showModelSheet = false
+                                onOpenEngineSettings()
+                            },
+                            label = {
+                                Text(
+                                    tr("🔧 OpenAI-Compatible مخصص", "🔧 Custom OpenAI-Compatible"),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        )
                     }
 
-                    PreferredAiMode.LOCAL_GGUF -> {
-                        val modelUnload by vm.modelUnloadState.collectAsState()
-                        if (runtime.discoveredModels.isEmpty()) {
+                    if (!hasKeyForOrigin && !isLan) {
+                        Text(
+                            tr(
+                                "لا يوجد مفتاح API محفوظ لهذا النطاق ($activeOrigin). أضفه من إعدادات المحرك.",
+                                "No API key saved for this origin ($activeOrigin). Add one in Engine Settings."
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+
+                    Text(
+                        text = config.apiModel.ifBlank {
+                            tr("لم يُضبط معرّف النموذج بعد.", "No model ID configured yet.")
+                        },
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            modifier = Modifier.weight(1f),
+                            enabled = !isFetchingCloudModels && config.baseUrl.isNotBlank(),
+                            onClick = {
+                                chatCloudModelFilter = ""
+                                vm.fetchCloudModels(config.baseUrl, "") {
+                                    showChatCloudModelPicker = true
+                                }
+                            }
+                        ) {
                             Text(
-                                tr(
-                                    "لا توجد نماذج محلية بعد. أضِف ملف ‎.gguf أو ‎.litertlm متوافقًا، أو افحص مجلد النماذج.",
-                                    "No local models yet. Add a compatible .gguf or .litertlm file, or rescan your model folder."
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                if (isFetchingCloudModels) tr("جارٍ الجلب...", "Fetching...")
+                                else tr("🔄 تبديل النموذج (/models)", "🔄 Switch Model (/models)"),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                        } else {
-                            Text(tr("النماذج المحلية المكتشفة", "Discovered local models"), style = MaterialTheme.typography.labelMedium)
-                            LazyColumn(
-                                modifier = Modifier.fillMaxWidth().height(210.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                items(runtime.discoveredModels, key = { it.pathOrUri }) { model ->
-                                    val selected = config.activeMode == PreferredAiMode.LOCAL_GGUF &&
-                                        config.selectedLocalModelPath == model.pathOrUri
-                                    val blocked = generationBlock(model)
-                                    val isLoaded = blocked == null && runtime.loadedModelPath == model.pathOrUri
-                                    Card(
-                                        colors = CardDefaults.cardColors(
-                                            containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
-                                        ),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable(enabled = blocked == null &&
-                                                modelUnload != com.privagpt.mobile.features.engine.ModelUnloadState.WAITING) {
-                                                vm.setAiMode(PreferredAiMode.LOCAL_GGUF)
-                                                vm.selectLocalModel(model.pathOrUri)
-                                                if (CuratedModelCatalog.evaluateFit(model.sizeMb, hardwareProfile) == ModelFit.WONT_FIT) {
-                                                    oversizedLoadPath = model.pathOrUri
-                                                } else {
-                                                    vm.loadSelectedLocalModel()
-                                                    showModelSheet = false
-                                                }
-                                            }
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth().padding(12.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Column(Modifier.weight(1f)) {
-                                                Text(model.displayName, style = MaterialTheme.typography.titleSmall)
-                                                Text(
-                                                    blocked?.let { tr(it.ar, it.en) }
-                                                        ?: model.pickerDetails(),
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                            if (isLoaded) {
-                                                Icon(
-                                                    Icons.Default.CheckCircle,
-                                                    contentDescription = tr("محمّل", "Loaded"),
-                                                    tint = MaterialTheme.colorScheme.primary
-                                                )
+                        }
+                        Button(
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                showModelSheet = false
+                                onOpenEngineSettings()
+                            }
+                        ) {
+                            Text(
+                                tr("إعدادات المزوّد", "Provider Settings"),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                if (config.activeMode == PreferredAiMode.LOCAL_GGUF || config.activeMode == PreferredAiMode.HYBRID_LOCAL_CLOUD) {
+                    if (config.activeMode == PreferredAiMode.HYBRID_LOCAL_CLOUD) {
+                        HorizontalDivider()
+                    }
+                    val modelUnload by vm.modelUnloadState.collectAsState()
+                    if (runtime.discoveredModels.isEmpty()) {
+                        Text(
+                            tr(
+                                "لا توجد نماذج محلية بعد. أضِف ملف ‎.gguf أو ‎.litertlm متوافقًا، أو افحص مجلد النماذج.",
+                                "No local models yet. Add a compatible .gguf or .litertlm file, or rescan your model folder."
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Text(tr("النماذج المحلية المكتشفة", "Discovered local models"), style = MaterialTheme.typography.labelMedium)
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            runtime.discoveredModels.forEach { model ->
+                                val selected = config.selectedLocalModelPath == model.pathOrUri
+                                val blocked = generationBlock(model)
+                                val isLoaded = blocked == null && runtime.loadedModelPath == model.pathOrUri
+                                Card(
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable(enabled = blocked == null &&
+                                            modelUnload != com.privagpt.mobile.features.engine.ModelUnloadState.WAITING) {
+                                            vm.selectLocalModel(model.pathOrUri)
+                                            if (CuratedModelCatalog.evaluateFit(model.sizeMb, hardwareProfile) == ModelFit.WONT_FIT) {
+                                                oversizedLoadPath = model.pathOrUri
                                             } else {
-                                                Text(
-                                                    when {
-                                                        blocked != null -> tr("غير متوافق", "Not compatible")
-                                                        selected -> tr("مختار", "Selected")
-                                                        else -> tr("تحميل", "Load")
-                                                    },
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    color = cyan
-                                                )
+                                                vm.loadSelectedLocalModel()
+                                                showModelSheet = false
                                             }
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(model.displayName, style = MaterialTheme.typography.titleSmall)
+                                            Text(
+                                                blocked?.let { tr(it.ar, it.en) }
+                                                    ?: model.pickerDetails(),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        if (isLoaded) {
+                                            Icon(
+                                                Icons.Default.CheckCircle,
+                                                contentDescription = tr("محمّل", "Loaded"),
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        } else {
+                                            Text(
+                                                when {
+                                                    blocked != null -> tr("غير متوافق", "Not compatible")
+                                                    selected -> tr("تحميل", "Load")
+                                                    else -> tr("اختيار وتحميل", "Use & Load")
+                                                },
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = cyan
+                                            )
                                         }
                                     }
                                 }
                             }
                         }
+                    }
 
-                        LocalModelUnloadControl(runtime, modelUnload, vm::unloadLocalModel)
+                    LocalModelUnloadControl(runtime, modelUnload, vm::unloadLocalModel)
 
-                        val modelActionPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    val modelActionPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            modifier = Modifier.weight(1.1f),
+                            contentPadding = modelActionPadding,
+                            onClick = { localModelPicker.launch(arrayOf("*/*")) }
                         ) {
-                            OutlinedButton(
-                                modifier = Modifier.weight(1.25f),
-                                contentPadding = modelActionPadding,
-                                onClick = { localModelPicker.launch(arrayOf("*/*")) }
-                            ) {
-                                Text(tr("استيراد", "Import"), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            Text(tr("استيراد", "Import"), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(
+                            modifier = Modifier.weight(1.1f),
+                            contentPadding = modelActionPadding,
+                            onClick = { vm.clearLocalContextCache() }
+                        ) {
+                            Text(tr("مسح الكاش", "Clear KV"), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(
+                            modifier = Modifier.weight(0.9f),
+                            contentPadding = modelActionPadding,
+                            onClick = { vm.refreshAll() }
+                        ) {
+                            Text(tr("فحص", "Rescan"), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
+                        Button(
+                            modifier = Modifier.weight(0.9f),
+                            contentPadding = modelActionPadding,
+                            onClick = {
+                                showModelSheet = false
+                                onOpenEngineSettings()
                             }
-                            OutlinedButton(
-                                modifier = Modifier.weight(1f),
-                                contentPadding = modelActionPadding,
-                                onClick = { vm.refreshAll() }
-                            ) {
-                                Text(tr("فحص", "Rescan"))
-                            }
-                            Button(
-                                modifier = Modifier.weight(1f),
-                                contentPadding = modelActionPadding,
-                                onClick = {
-                                    showModelSheet = false
-                                    onOpenEngineSettings()
-                                }
-                            ) {
-                                Text(tr("الإعدادات", "Settings"))
-                            }
+                        ) {
+                            Text(tr("الإعدادات", "Settings"), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
                 Spacer(Modifier.height(14.dp))
             }
+        }
+
+        if (showChatCloudModelPicker && discoveredCloudModels.isNotEmpty()) {
+            val visibleModels = remember(discoveredCloudModels, chatCloudModelFilter) {
+                val q = chatCloudModelFilter.trim()
+                if (q.isEmpty()) discoveredCloudModels
+                else discoveredCloudModels.filter { it.contains(q, ignoreCase = true) }
+            }
+            AlertDialog(
+                onDismissRequest = { showChatCloudModelPicker = false },
+                title = { Text(tr("اختر نموذجًا (${discoveredCloudModels.size})", "Select Model (${discoveredCloudModels.size})")) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = chatCloudModelFilter,
+                            onValueChange = { chatCloudModelFilter = it },
+                            label = { Text(tr("تصفية النماذج", "Filter models")) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Column(
+                            modifier = Modifier
+                                .heightIn(max = 280.dp)
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            visibleModels.take(150).forEach { id ->
+                                TextButton(
+                                    onClick = {
+                                        vm.saveApiConfig(config.baseUrl, "", id)
+                                        showChatCloudModelPicker = false
+                                        showModelSheet = false
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(id, modifier = Modifier.fillMaxWidth())
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showChatCloudModelPicker = false }) { Text(tr("إغلاق", "Close")) }
+                }
+            )
         }
     }
 }

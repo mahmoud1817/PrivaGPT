@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityButtonController
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.app.KeyguardManager
+import android.content.ClipboardManager
 import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Rect
@@ -58,6 +59,7 @@ class PrivaAccessibilityService : AccessibilityService() {
     private val keyDetector = DoublePressKeyDetector()
     private var shortcutRevision = -1L
     private var a11yButtonCallback: AccessibilityButtonController.AccessibilityButtonCallback? = null
+    private var clipboardListener: ClipboardManager.OnPrimaryClipChangedListener? = null
 
     @Volatile
     private var lastAutoCaptureMs = 0L
@@ -82,6 +84,22 @@ class PrivaAccessibilityService : AccessibilityService() {
             }
             a11yButtonCallback = cb
             controller.registerAccessibilityButtonCallback(cb, mainHandler)
+        }
+        runCatching {
+            val cm = getSystemService(ClipboardManager::class.java)
+            if (cm != null && clipboardListener == null) {
+                val listener = ClipboardManager.OnPrimaryClipChangedListener {
+                    val ks = (applicationContext as? PrivaGptApplication)?.container?.keyStore
+                    val fgPkg = runCatching { getForegroundPackage(excludeOwnApp = true) }.getOrNull()
+                    FloatingSmartPortalRail.onClipboardChanged(
+                        service = this@PrivaAccessibilityService,
+                        foregroundPkg = fgPkg,
+                        customBlockedPackages = ks?.customBlockedPackages ?: emptySet()
+                    )
+                }
+                clipboardListener = listener
+                cm.addPrimaryClipChangedListener(listener)
+            }
         }
     }
 
@@ -124,7 +142,8 @@ class PrivaAccessibilityService : AccessibilityService() {
         FloatingSmartPortalRail.onAccessibilityEvent(
             service = this,
             event = event,
-            customBlockedPackages = ksImmediate?.customBlockedPackages ?: emptySet()
+            customBlockedPackages = ksImmediate?.customBlockedPackages ?: emptySet(),
+            foregroundPackageProvider = { runCatching { getForegroundPackage(excludeOwnApp = true) }.getOrNull() }
         )
         val pkg = event.packageName?.toString()?.trim().orEmpty()
         if (pkg.isEmpty() || pkg == packageName || pkg == "com.android.systemui") return
@@ -157,6 +176,10 @@ class PrivaAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         FloatingSmartPortalRail.dismiss()
+        clipboardListener?.let { listener ->
+            runCatching { getSystemService(ClipboardManager::class.java)?.removePrimaryClipChangedListener(listener) }
+        }
+        clipboardListener = null
         a11yButtonCallback?.let { cb ->
             runCatching { accessibilityButtonController.unregisterAccessibilityButtonCallback(cb) }
         }

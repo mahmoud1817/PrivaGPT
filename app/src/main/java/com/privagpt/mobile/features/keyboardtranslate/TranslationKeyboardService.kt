@@ -434,7 +434,7 @@ class TranslationKeyboardService : InputMethodService() {
 
     private fun key(
         row: LinearLayout, caption: String, weight: Float = 1f, accent: Boolean = false,
-        height: Int = dp(keyHeight), instantDown: Boolean = false, onClick: () -> Unit
+        height: Int = dp(keyHeight), instantDown: Boolean = false, compactKey: Boolean = false, onClick: () -> Unit
     ): Button = Button(this).apply {
         text = caption
         isAllCaps = false
@@ -444,7 +444,11 @@ class TranslationKeyboardService : InputMethodService() {
         minimumHeight = 0
         elevation = 0f
         stateListAnimator = null
-        textSize = if (height <= dp(38) || caption.length > 3) 12f else if (wide) 16f else 19f
+        textSize = when {
+            height <= dp(38) || caption.length > 3 -> 12f
+            compactKey -> if (wide) 14.5f else 16.5f
+            else -> if (wide) 16f else 19f
+        }
         setPadding(0, 0, 0, 0)
         setSingleLine(true)
         ellipsize = TextUtils.TruncateAt.END
@@ -480,8 +484,9 @@ class TranslationKeyboardService : InputMethodService() {
             performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             onClick()
         }
+        val hMargin = dp(if (compactKey) 1 else 2)
         row.addView(this, LinearLayout.LayoutParams(0, height, weight).apply {
-            setMargins(dp(2), dp(2), dp(2), dp(2))
+            setMargins(hMargin, dp(2), hMargin, dp(2))
         })
     }
 
@@ -583,7 +588,8 @@ class TranslationKeyboardService : InputMethodService() {
                 val button = key(
                     row = r,
                     caption = initialLit,
-                    instantDown = alternatives.isEmpty()
+                    instantDown = alternatives.isEmpty(),
+                    compactKey = buttons.size >= 11
                 ) {
                     val currentLit = letterButtons.getOrNull(initialIndex)?.text?.toString() ?: initialLit
                     type(currentLit)

@@ -65,8 +65,25 @@ class KeyboardEditorPolicyTest {
     }
 
     @Test fun baseArabicAndEnglishAlphabetsAreComplete() {
-        val arabic = KeyboardLayouts.rows(KeyboardLanguage.AR, KeyboardPage.LETTERS, Shift.OFF).flatten().joinToString("")
+        val arabicRows = KeyboardLayouts.rows(KeyboardLanguage.AR, KeyboardPage.LETTERS, Shift.OFF)
+        assertEquals(
+            listOf("ض", "ص", "ث", "ق", "ف", "غ", "ع", "ه", "خ", "ح", "ج", "د"),
+            arabicRows[0]
+        )
+        assertEquals(
+            listOf("ش", "س", "ي", "ب", "ل", "ا", "ت", "ن", "م", "ك", "ط"),
+            arabicRows[1]
+        )
+        assertEquals(
+            listOf("ذ", "ئ", "ء", "ؤ", "ر", "لا", "ى", "ة", "و", "ز", "ظ"),
+            arabicRows[2]
+        )
+        val arabic = arabicRows.flatten().joinToString("")
         assertTrue("ابتثجحخدذرزسشصضطظعغفقكلمنهوي".all { it in arabic })
+        val arabicShift = KeyboardLayouts.rows(KeyboardLanguage.AR, KeyboardPage.LETTERS, Shift.ONCE).flatten()
+        assertTrue(arabicShift.containsAll(listOf("أ", "إ", "آ")))
+        assertTrue(KeyboardLayouts.alternatives(KeyboardLanguage.AR, "ا", Shift.OFF).containsAll(listOf("أ", "إ", "آ")))
+        assertTrue(KeyboardLayouts.alternatives(KeyboardLanguage.AR, "لا", Shift.OFF).containsAll(listOf("لأ", "لإ", "لآ")))
         val english = KeyboardLayouts.rows(KeyboardLanguage.EN, KeyboardPage.LETTERS, Shift.LOCKED).flatten().joinToString("")
         assertEquals(('A'..'Z').toSet(), english.toSet())
     }

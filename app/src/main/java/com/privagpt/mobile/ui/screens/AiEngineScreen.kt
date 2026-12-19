@@ -178,7 +178,8 @@ internal fun AiEngineScreen(vm: PrivaViewModel, panel: EngineSettingsPanel = Eng
             (panel == EngineSettingsPanel.PROVIDER && !cloudMode)
         if (modeRequired) Text(
             if (panel == EngineSettingsPanel.LOCAL)
-                tr("اختر الوضع المحلي أو الهجين لإدارة النماذج المحلية.", "Choose Local or Hybrid to manage local models.")
+                tr("الوضع النشط حاليًا سحابي؛ يمكنك إدارة واستيراد النماذج المحلية بالأسفل أو التبديل إلى الوضع المحلي / الهجين.",
+                    "Current mode is Cloud; manage or import local models below, or switch to Local / Hybrid.")
             else tr("الوضع النشط حاليًا محلي؛ يمكنك ضبط خادم OpenAI-Compatible بالأسفل أو التبديل إلى الوضع السحابي / الهجين.",
                 "Current mode is Local; configure your OpenAI-compatible endpoint below or switch to Cloud / Hybrid."),
             style = MaterialTheme.typography.bodyMedium
@@ -325,8 +326,8 @@ internal fun AiEngineScreen(vm: PrivaViewModel, panel: EngineSettingsPanel = Eng
             }
         }
 
-        // Local Model Manager
-        if (panel.includes(EngineSettingsPanel.LOCAL) && localMode) {
+        // Local Model Manager (always accessible on LOCAL & ALL panels so users can import, switch, load/unload, and clear cache anytime)
+        if (panel.includes(EngineSettingsPanel.LOCAL)) {
             Card(shape = MaterialTheme.shapes.medium, modifier = Modifier.themeCardBorder()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
@@ -541,14 +542,52 @@ internal fun AiEngineScreen(vm: PrivaViewModel, panel: EngineSettingsPanel = Eng
                                             },
                                             modifier = Modifier.weight(1f)
                                         )
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
                                             val blocked = generationBlock(m)
+                                            val isLoaded = blocked == null && runtime.loadedModelPath == m.pathOrUri
                                             if (blocked != null) {
                                                 Text(tr(blocked.ar, blocked.en), modifier = Modifier.width(112.dp),
                                                     style = MaterialTheme.typography.labelSmall)
                                             } else {
-                                                OutlinedButton(onClick = { vm.selectLocalModel(m.pathOrUri) }) {
-                                                    Text(if (selected) tr("مختار", "Selected") else tr("استخدام", "Use"))
+                                                if (m.pathOrUri.startsWith("content://")) {
+                                                    TextButton(
+                                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                                                        onClick = { vm.removeImportedLocalModel(m.pathOrUri) }
+                                                    ) {
+                                                        Text(tr("إزالة", "Remove"), color = crimson, style = MaterialTheme.typography.labelSmall)
+                                                    }
+                                                }
+                                                if (isLoaded) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(999.dp),
+                                                        color = emerald.copy(alpha = 0.16f)
+                                                    ) {
+                                                        Text(
+                                                            tr("✓ محمّل", "✓ Loaded"),
+                                                            color = emerald,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.Bold,
+                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                                        )
+                                                    }
+                                                } else {
+                                                    OutlinedButton(
+                                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                        onClick = {
+                                                            vm.selectLocalModel(m.pathOrUri)
+                                                            if (!localMode) vm.setAiMode(PreferredAiMode.LOCAL_GGUF)
+                                                            if (fit == ModelFit.WONT_FIT) {
+                                                                pendingOversizedLoad = m
+                                                            } else {
+                                                                vm.loadSelectedLocalModel()
+                                                            }
+                                                        }
+                                                    ) {
+                                                        Text(if (selected) tr("تحميل", "Load") else tr("استخدام وتحميل", "Use & Load"))
+                                                    }
                                                 }
                                             }
                                         }
@@ -602,17 +641,13 @@ internal fun AiEngineScreen(vm: PrivaViewModel, panel: EngineSettingsPanel = Eng
                                 }
                             }
                         ) {
-                            Text(if (runtime.isLoading) tr("جارٍ التحميل...", "Loading...") else tr("تحميل النموذج", "Load"))
+                            Text(if (runtime.isLoading) tr("جارٍ التحميل...", "Loading...") else tr("تحميل النموذج", "Load Model"))
                         }
-
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
                             modifier = Modifier.weight(1f),
                             onClick = { vm.clearLocalContextCache() }
                         ) {
-                            Text(tr("مسح الكاش KV", "Clear Context KV"))
+                            Text(tr("مسح الكاش KV", "Clear KV Cache"))
                         }
                     }
 
@@ -672,11 +707,21 @@ internal fun AiEngineScreen(vm: PrivaViewModel, panel: EngineSettingsPanel = Eng
             }
         }
 
-        // Cloud API config (always accessible on PROVIDER panel so users can configure OpenAI-compatible endpoints freely)
-        if (panel == EngineSettingsPanel.PROVIDER || (panel.includes(EngineSettingsPanel.PROVIDER) && cloudMode)) {
-            val matchedPreset = ApiPreset.entries.firstOrNull {
-                if (it == ApiPreset.GEMINI_OPENAI) GeminiStudioEndpoint.isGoogleOrigin(baseUrlDraft)
-                else baseUrlDraft.trim().trimEnd('/').equals(it.baseUrl.trimEnd('/'), ignoreCase = true)
+        // Cloud API config (always accessible on PROVIDER & ALL panels so users can configure OpenAI-compatible endpoints freely)
+        if (panel.includes(EngineSettingsPanel.PROVIDER)) {
+            val isGeminiSelected = GeminiStudioEndpoint.isGoogleOrigin(baseUrlDraft)
+            val isLanSelected = !isGeminiSelected && (
+                baseUrlDraft.trim().trimEnd('/').equals(ApiPreset.LOCAL_OLLAMA.baseUrl.trimEnd('/'), ignoreCase = true) ||
+                    com.privagpt.mobile.ai.provider.ProviderErrorClassifier.isLocalOrLanUrl(baseUrlDraft)
+                )
+            val isCustomSelected = !isGeminiSelected && !isLanSelected
+            val matchedPreset = when {
+                isGeminiSelected -> ApiPreset.GEMINI_OPENAI
+                isLanSelected -> ApiPreset.LOCAL_OLLAMA
+                else -> ApiPreset.entries.firstOrNull {
+                    it != ApiPreset.OPENROUTER &&
+                        baseUrlDraft.trim().trimEnd('/').equals(it.baseUrl.trimEnd('/'), ignoreCase = true)
+                }
             }
             val keyHelpLink = matchedPreset?.let { GuidanceCatalog.apiKeyHelpForPreset(it) }
             val transportIssue = baseUrlDraft.isNotBlank() &&
@@ -728,94 +773,99 @@ internal fun AiEngineScreen(vm: PrivaViewModel, panel: EngineSettingsPanel = Eng
                     }
                     Text(
                         tr(
-                            "إعدادات مسبقة بضغطة واحدة (بروتوكول OpenAI-Compatible المرن):",
-                            "One-tap Quick Presets (OpenAI-Compatible Protocol):"
+                            "اختر مزوّداً جاهزاً أو خادماً مخصصاً متوافقاً مع OpenAI:",
+                            "Choose a ready preset or a custom OpenAI-compatible server:"
                         ),
                         style = MaterialTheme.typography.labelLarge,
                         color = cyan
                     )
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        OutlinedButton(
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                        val hasGeminiKey = EndpointOriginPolicy.normalizeOrigin(ApiPreset.GEMINI_OPENAI.baseUrl) in config.configuredOrigins
+                        FilterChip(
+                            selected = isGeminiSelected,
                             onClick = {
                                 vm.applyApiPreset(ApiPreset.GEMINI_OPENAI)
                                 baseUrlDraft = "${GeminiStudioEndpoint.BASE_URL}/"
+                                apiKeyDraft = ""
+                                showApiKey = false
+                            },
+                            label = {
+                                Text(
+                                    if (hasGeminiKey) tr("✓ Google AI Studio (Gemini)", "✓ Google AI Studio (Gemini)")
+                                    else tr("✨ Google AI Studio (Gemini)", "✨ Google AI Studio (Gemini)")
+                                )
                             }
-                        ) {
-                            Text(
-                                tr("✨ Google AI Studio", "✨ Google AI Studio"),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        OutlinedButton(
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                        )
+                        FilterChip(
+                            selected = isLanSelected,
                             onClick = {
                                 vm.applyApiPreset(ApiPreset.LOCAL_OLLAMA)
                                 baseUrlDraft = ApiPreset.LOCAL_OLLAMA.baseUrl
+                                apiKeyDraft = ""
+                                showApiKey = false
+                            },
+                            label = {
+                                Text(tr("🏠 خادم خاص / شبكة محلية (Ollama / LAN)", "🏠 Private Server / LAN (Ollama)"))
                             }
-                        ) {
-                            Text(
-                                tr("🏠 خادم خاص / LAN", "🏠 Private / LAN"),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        ApiPreset.entries.forEach { preset ->
-                            val isSelected = matchedPreset == preset
-                            val hasSavedOriginKey = EndpointOriginPolicy.normalizeOrigin(preset.baseUrl) in config.configuredOrigins
-                            FilterChip(
-                                selected = isSelected,
-                                onClick = {
-                                    vm.applyApiPreset(preset)
-                                    baseUrlDraft = if (preset == ApiPreset.GEMINI_OPENAI) {
-                                        "${GeminiStudioEndpoint.BASE_URL}/"
-                                    } else {
-                                        preset.baseUrl
-                                    }
-                                },
-                                label = {
-                                    Text(if (hasSavedOriginKey) "✓ ${preset.displayName}" else preset.displayName)
+                        )
+                        FilterChip(
+                            selected = isCustomSelected,
+                            onClick = {
+                                if (!isCustomSelected) {
+                                    baseUrlDraft = ""
+                                    apiKeyDraft = ""
+                                    modelDraft = ""
+                                    showApiKey = false
                                 }
-                            )
-                        }
+                            },
+                            label = {
+                                Text(tr("🔧 OpenAI-Compatible مخصص", "🔧 Custom OpenAI-Compatible"))
+                            }
+                        )
                     }
-                    if (matchedPreset == ApiPreset.GEMINI_OPENAI) {
+                    if (isGeminiSelected) {
                         Surface(
                             shape = MaterialTheme.shapes.small,
                             color = cyan.copy(alpha = 0.12f)
                         ) {
                             Text(
                                 tr(
-                                    "Google AI Studio (Gemini): الخطة المجانية وCredits مناسبة للاستخدام غير الحساس، بينما تبقى الملفات والبيانات الحساسة محلياً على جهازك أو على خادم خاص. يدعم البث الحي والرؤية (/v1beta/openai/).",
-                                    "Google AI Studio (Gemini): Free Tier & Credits are ideal for non-sensitive queries, while private files and sensitive data stay on-device or on your private server. Supports streaming & vision via /v1beta/openai/."
+                                    "Google AI Studio (Gemini): الرابط القياسي https://generativelanguage.googleapis.com/v1beta/openai/ — أضف مفتاح Gemini ثم اضغط «جلب النماذج (/models)» واختر النموذج.",
+                                    "Google AI Studio (Gemini): standard endpoint https://generativelanguage.googleapis.com/v1beta/openai/ — add your Gemini API key, then tap Fetch Models (/models)."
                                 ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.padding(10.dp)
                             )
                         }
-                    } else if (matchedPreset == ApiPreset.LOCAL_OLLAMA ||
-                        com.privagpt.mobile.ai.provider.ProviderErrorClassifier.isLocalOrLanUrl(baseUrlDraft)
-                    ) {
+                    } else if (isLanSelected) {
                         Surface(
                             shape = MaterialTheme.shapes.small,
                             color = emerald.copy(alpha = 0.12f)
                         ) {
                             Text(
                                 tr(
-                                    "خادم خاص / شبكة محلية (Ollama / vLLM / LM Studio / TokenRouter): واجهة API مرنة متوافقة مع OpenAI دون الارتباط بشركة خارجية.",
-                                    "Private Server / LAN (Ollama / vLLM / LM Studio / TokenRouter): flexible OpenAI-compatible protocol with zero vendor lock-in."
+                                    "خادم خاص / شبكة محلية (Ollama / vLLM / LM Studio): يعمل على جهازك أو شبكتك الخاصة دون مغادرة البيانات لأي شركة خارجية.",
+                                    "Private Server / LAN (Ollama / vLLM / LM Studio): runs on your own machine or private network with zero external vendor lock-in."
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    } else {
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                        ) {
+                            Text(
+                                tr(
+                                    "خادم OpenAI-Compatible مخصص: اكتب أي رابط Base URL ومفتاح API ومعرّف نموذج تريده، ثم اضغط «جلب النماذج» أو «حفظ واختبار الاتصال».",
+                                    "Custom OpenAI-Compatible endpoint: enter any Base URL, API Key, and Model ID, then tap Fetch Models or Save & Test Connection."
                                 ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurface,
@@ -937,9 +987,26 @@ internal fun AiEngineScreen(vm: PrivaViewModel, panel: EngineSettingsPanel = Eng
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Button(
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1.35f),
+                            enabled = !isTestingConn && !keyStoreBusy && !transportIssue && baseUrlDraft.isNotBlank(),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-                            enabled = !keyStoreBusy && !transportIssue,
+                            onClick = {
+                                vm.testCloudConnection(baseUrlDraft, apiKeyDraft, modelDraft)
+                                apiKeyDraft = ""
+                                showApiKey = false
+                            }
+                        ) {
+                            Text(
+                                if (isTestingConn) tr("جارٍ الاختبار...", "Testing...")
+                                else tr("حفظ واختبار الاتصال", "Save & Test Connection"),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        OutlinedButton(
+                            modifier = Modifier.weight(0.85f),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                            enabled = !keyStoreBusy && !transportIssue && baseUrlDraft.isNotBlank(),
                             onClick = {
                                 val saved = vm.saveApiConfig(baseUrlDraft, apiKeyDraft, modelDraft)
                                 apiKeyDraft = ""
@@ -950,18 +1017,10 @@ internal fun AiEngineScreen(vm: PrivaViewModel, panel: EngineSettingsPanel = Eng
                             }
                         ) {
                             Text(
-                                if (cloudMode) tr("حفظ الإعدادات", "Save settings")
-                                else tr("حفظ وتفعيل الأونلاين", "Save & Enable Online")
-                            )
-                        }
-                        OutlinedButton(
-                            modifier = Modifier.weight(1f),
-                            enabled = !isTestingConn && !keyStoreBusy && !transportIssue && modelDraft.isNotBlank(),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-                            onClick = { vm.testCloudConnection(baseUrlDraft, apiKeyDraft, modelDraft); apiKeyDraft = ""; showApiKey = false }
-                        ) {
-                            Text(
-                                if (isTestingConn) tr("جارٍ الاختبار...", "Testing...") else tr("اختبار الاتصال", "Test Connection"),
+                                if (cloudMode) tr("حفظ فقط", "Save Only")
+                                else tr("حفظ وتفعيل", "Save & Use"),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -975,7 +1034,11 @@ internal fun AiEngineScreen(vm: PrivaViewModel, panel: EngineSettingsPanel = Eng
                         ) {
                             Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    text = "${res.errorKind.badge} • ${res.latencyMs}ms",
+                                    text = if (res.ok) {
+                                        tr("✓ تم الاتصال بنجاح • ${res.latencyMs}ms", "✓ Connected • ${res.latencyMs}ms")
+                                    } else {
+                                        tr("✗ فشل الاتصال (${res.errorKind.badge}) • ${res.latencyMs}ms", "✗ Connection failed (${res.errorKind.badge}) • ${res.latencyMs}ms")
+                                    },
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = if (res.ok) emerald else crimson
@@ -1017,6 +1080,9 @@ internal fun AiEngineScreen(vm: PrivaViewModel, panel: EngineSettingsPanel = Eng
                             TextButton(
                                 onClick = {
                                     modelDraft = id
+                                    vm.saveApiConfig(baseUrlDraft, apiKeyDraft, id)
+                                    apiKeyDraft = ""
+                                    showApiKey = false
                                     showCloudModelPicker = false
                                 },
                                 modifier = Modifier.fillMaxWidth()

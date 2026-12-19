@@ -158,6 +158,7 @@ class PrivaViewModel(application: Application, savedStateHandle: androidx.lifecy
     fun clearLocalContextCache() = engineController.clearLocalContextCache()
     fun setSubtitleLanguage(lang: String) = engineController.setSubtitleLanguage(lang)
     fun selectLocalModel(pathOrUri: String) = engineController.selectLocalModel(pathOrUri)
+    fun removeImportedLocalModel(pathOrUri: String) = engineController.removeImportedLocalModel(pathOrUri)
     fun setLocalRoleModel(role: com.privagpt.mobile.ai.common.ModelRole, path: String) =
         engineController.setLocalRoleModel(role, path)
     fun setCloudRoleModel(role: com.privagpt.mobile.ai.common.ModelRole, baseUrl: String, model: String) =

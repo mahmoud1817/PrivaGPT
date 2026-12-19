@@ -38,7 +38,7 @@ import kotlinx.coroutines.Job
 
 data class EngineConfigUiState(
     val activeMode: PreferredAiMode = PreferredAiMode.CLOUD_OPENAI,
-    val baseUrl: String = ApiPreset.OPENROUTER.baseUrl,
+    val baseUrl: String = ApiPreset.GEMINI_OPENAI.baseUrl,
     val apiModel: String = "",
     val selectedLocalModelPath: String = "",
     val selectedWhisperPath: String = "",
@@ -259,11 +259,52 @@ class EngineController(
         _connectionTestResult.value = null
         scope.launch {
             try {
-                if (baseUrl != null && apiKey != null && model != null && !saveApiConfig(baseUrl, apiKey, model)) {
-                    return@launch
+                if (baseUrl != null && apiKey != null && model != null) {
+                    val trimmedBase = baseUrl.trim()
+                    if (trimmedBase.isBlank()) {
+                        val errMsg = AppLocale.pick(
+                            "أدخل رابط الخادم (Base URL) أولاً قبل اختبار الاتصال.",
+                            "Enter a Base URL first before testing the connection."
+                        )
+                        _connectionTestResult.value = ProviderHealthResult(
+                            ok = false,
+                            latencyMs = 0L,
+                            errorKind = com.privagpt.mobile.ai.provider.ProviderErrorKind.UNKNOWN,
+                            message = errMsg
+                        )
+                        postFeedback(errMsg)
+                        return@launch
+                    }
+                    if (!saveApiConfig(baseUrl, apiKey, model)) {
+                        return@launch
+                    }
+                    if (model.trim().isBlank()) {
+                        val errMsg = AppLocale.pick(
+                            "تم حفظ الرابط والمفتاح، لكن خانة معرّف النموذج (Model ID) فارغة. اكتب معرّف النموذج أو اضغط «جلب النماذج (/models)».",
+                            "URL and key saved, but Model ID is empty. Enter a Model ID or tap Fetch Models (/models)."
+                        )
+                        _connectionTestResult.value = ProviderHealthResult(
+                            ok = false,
+                            latencyMs = 0L,
+                            errorKind = com.privagpt.mobile.ai.provider.ProviderErrorKind.MODEL_NOT_FOUND,
+                            message = errMsg
+                        )
+                        postFeedback(errMsg)
+                        return@launch
+                    }
                 }
                 val profile = container.refreshHardwareProfile()
-                _connectionTestResult.value = container.cloudProvider.testConnection(profile)
+                val res = container.cloudProvider.testConnection(profile)
+                _connectionTestResult.value = res
+                postFeedback(
+                    if (res.ok) AppLocale.pick(
+                        "تم الاتصال بنجاح (${res.latencyMs}ms): ${res.message}",
+                        "Connected (${res.latencyMs}ms): ${res.message}"
+                    ) else AppLocale.pick(
+                        "فشل الاتصال: ${res.message}",
+                        "Connection failed: ${res.message}"
+                    )
+                )
             } finally {
                 _isTestingConnection.value = false
             }
@@ -511,27 +552,26 @@ class EngineController(
         val suppliedModel = model.trim()
         var autoSwitchedNote: String? = null
 
-        val isDefaultOrOpenRouter = resolvedBaseUrl.isBlank() ||
-            EndpointOriginPolicy.normalizeOrigin(resolvedBaseUrl) == GeminiStudioEndpoint.OPENROUTER_ORIGIN
+        val isEmptyBase = resolvedBaseUrl.isBlank()
 
         if (GeminiStudioEndpoint.isGoogleOrigin(resolvedBaseUrl)) {
             val compatible = GeminiStudioEndpoint.compatibilityBase(resolvedBaseUrl)
             if (compatible == null) {
                 _connectionTestResult.value = null
                 _engineConfig.update { it.copy(feedbackMessage = AppLocale.pick(
-                    "اختر Gemini · Google AI Studio لاستخدام رابط جوجل الصحيح. ضع المفتاح في خانته، لا في الرابط. لم تُحفظ التغييرات.",
-                    "Select Gemini · Google AI Studio to use Google's supported URL. Enter the key in its field, not in the URL. Changes were not saved."
+                    "اختر Google AI Studio (Gemini) لاستخدام رابط جوجل الصحيح. ضع المفتاح في خانته، لا في الرابط. لم تُحفظ التغييرات.",
+                    "Select Google AI Studio (Gemini) to use Google's supported URL. Enter the key in its field, not in the URL. Changes were not saved."
                 )) }
                 return false
             }
             resolvedBaseUrl = compatible
-        } else if (GeminiStudioEndpoint.isGeminiKey(suppliedKey) && isDefaultOrOpenRouter) {
+        } else if (GeminiStudioEndpoint.isGeminiKey(suppliedKey) && isEmptyBase) {
             resolvedBaseUrl = ApiPreset.GEMINI_OPENAI.baseUrl
             autoSwitchedNote = AppLocale.pick(
-                "تم اكتشاف مفتاح Gemini — تم تحويل النطاق إلى Gemini",
-                "Detected Gemini API key — switched endpoint to Gemini"
+                "تم اكتشاف مفتاح Gemini — تم تحويل النطاق إلى Google AI Studio",
+                "Detected Gemini API key — switched endpoint to Google AI Studio"
             )
-        } else if (suppliedKey.startsWith("gsk_") && isDefaultOrOpenRouter) {
+        } else if (suppliedKey.startsWith("gsk_") && isEmptyBase) {
             resolvedBaseUrl = ApiPreset.GROQ.baseUrl
             autoSwitchedNote = AppLocale.pick(
                 "تم اكتشاف مفتاح Groq — تم تحويل النطاق إلى Groq",
@@ -639,7 +679,39 @@ class EngineController(
             return
         }
         container.keyStore.selectedLocalModelPath = pathOrUri
-        _engineConfig.update { it.copy(selectedLocalModelPath = pathOrUri, feedbackMessage = null) }
+        _engineConfig.update {
+            it.copy(
+                selectedLocalModelPath = pathOrUri,
+                feedbackMessage = AppLocale.pick(
+                    "تم اختيار النموذج المحلي: ${model.displayName}",
+                    "Selected local model: ${model.displayName}"
+                )
+            )
+        }
+    }
+
+    fun removeImportedLocalModel(pathOrUri: String) {
+        if (!pathOrUri.startsWith("content://")) return
+        scope.launch {
+            if (container.modelManager.state.value.loadedModelPath == pathOrUri) {
+                container.modelManager.unloadModel("Removed imported model", waitForInFlight = true)
+            }
+            container.keyStore.removeImportedSafModel(pathOrUri)
+            if (container.keyStore.selectedLocalModelPath == pathOrUri) {
+                container.keyStore.selectedLocalModelPath = ""
+            }
+            val profile = container.refreshHardwareProfile()
+            container.modelManager.scanModels(profile)
+            _engineConfig.update {
+                it.copy(
+                    selectedLocalModelPath = container.keyStore.selectedLocalModelPath,
+                    feedbackMessage = AppLocale.pick(
+                        "تمت إزالة النموذج من القائمة (لم يُحذف الملف الأصلي من الجهاز).",
+                        "Removed model from list (original file on device was not deleted)."
+                    )
+                )
+            }
+        }
     }
 
     private fun localRoleModels() =

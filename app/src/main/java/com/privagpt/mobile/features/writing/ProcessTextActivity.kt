@@ -161,6 +161,7 @@ class ProcessTextActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 val accConnected by PrivaAccessibilityService.isConnected.collectAsState()
 
                 var editableSource by remember { mutableStateOf(initialText) }
+                var autoActionTriggered by remember { mutableStateOf(false) }
                 var resultText by remember { mutableStateOf("") }
                 var selectedLabel by remember { mutableStateOf<String?>(null) }
                 var customInstruction by remember { mutableStateOf("") }
@@ -285,10 +286,11 @@ class ProcessTextActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     }
                 }
 
-                LaunchedEffect(autoActionName, initialText) {
-                    if (autoActionName.isNotBlank() && editableSource.isNotBlank()) {
+                LaunchedEffect(autoActionName, editableSource) {
+                    if (!autoActionTriggered && autoActionName.isNotBlank() && editableSource.isNotBlank()) {
                         val action = WritingTransformAction.entries.firstOrNull { it.name.equals(autoActionName, ignoreCase = true) }
                         if (action != null) {
+                            autoActionTriggered = true
                             runTransform(action.label, action.instruction, action.usesScreenContext)
                         }
                     }

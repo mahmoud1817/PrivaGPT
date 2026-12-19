@@ -297,7 +297,7 @@ class SecureKeyStore(context: Context) {
         }
 
     var apiBaseUrl: String
-        get() = prefs.getString(KEY_API_BASE_URL, ApiPreset.OPENROUTER.baseUrl).orEmpty()
+        get() = prefs.getString(KEY_API_BASE_URL, ApiPreset.GEMINI_OPENAI.baseUrl).orEmpty()
         set(value) {
             prefs.edit { putString(KEY_API_BASE_URL, value.trim()) }
             cloudConfigRevisionTracker.bump()

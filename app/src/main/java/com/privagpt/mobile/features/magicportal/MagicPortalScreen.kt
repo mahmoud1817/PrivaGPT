@@ -47,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.privagpt.mobile.PrivaGptApplication
 import com.privagpt.mobile.core.perception.PrivacyRedactor
 import com.privagpt.mobile.core.privacy.PrivacyFirewall
@@ -79,7 +80,15 @@ fun MagicPortalScreen(
     val container = remember { (ctx.applicationContext as PrivaGptApplication).container }
     val scope = rememberCoroutineScope()
     val a11yReady by PrivaAccessibilityService.isConnected.collectAsState()
+    var overlayReady by remember { mutableStateOf(Settings.canDrawOverlays(ctx)) }
     var autoRailEnabled by remember { mutableStateOf(FloatingSmartPortalRail.isEnabled(ctx)) }
+    var copyTriggerEnabled by remember { mutableStateOf(FloatingSmartPortalRail.isCopyTriggerEnabled(ctx)) }
+    LifecycleResumeEffect(ctx) {
+        overlayReady = Settings.canDrawOverlays(ctx)
+        autoRailEnabled = FloatingSmartPortalRail.isEnabled(ctx)
+        copyTriggerEnabled = FloatingSmartPortalRail.isCopyTriggerEnabled(ctx)
+        onPauseOrDispose { }
+    }
 
     val emerald = themeEmerald()
     val cyan = themeCyan()
@@ -212,15 +221,15 @@ fun MagicPortalScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                tr("الشريط العائم الفوري فوق قائمة التحديد", "Instant Floating Selection Rail"),
+                                tr("الشريط العائم الفوري فوق التطبيقات والمتصفحات", "Instant Floating Tooltip over Apps & Browsers"),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = emerald
                             )
                             Text(
                                 tr(
-                                    "يظهر تلقائياً عند تحديد أي نص في التطبيقات دون الحاجة للدخول إلى قائمة More.",
-                                    "Appears directly over apps when selecting text—no need to open More."
+                                    "يظهر مباشرةً بأزرار (ترجمة • إعادة صياغة • تلخيص • اسأل AI) دون الدخول لقائمة ⋮ More. محظور تلقائياً عن البنوك وحقول كلمات المرور.",
+                                    "Shows one-tap pills (Translate • Rewrite • Summarize • Ask AI) bypassing ⋮ More. Blocked automatically on banking apps & password fields."
                                 ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -234,6 +243,67 @@ fun MagicPortalScreen(
                             }
                         )
                     }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                tr("مشغّل فوري عند النسخ (Copy) في المتصفحات", "Instant Copy Trigger in Browsers"),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                tr(
+                                    "يُظهر الشريط العائم فوراً عند نسخ نص في Chrome أو Firefox أو WebView.",
+                                    "Shows the floating tooltip immediately after tapping Copy in Chrome, Firefox, or WebViews."
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = copyTriggerEnabled,
+                            enabled = autoRailEnabled,
+                            onCheckedChange = {
+                                copyTriggerEnabled = it
+                                FloatingSmartPortalRail.setCopyTriggerEnabled(ctx, it)
+                            }
+                        )
+                    }
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = (if (a11yReady) emerald else amber).copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = if (a11yReady) tr("✓ إمكانية الوصول: مفعّلة", "✓ Accessibility: Active")
+                                else tr("⚠ إمكانية الوصول: غير مفعّلة", "⚠ Accessibility: Off"),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (a11yReady) emerald else amber,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = (if (overlayReady) emerald else amber).copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = if (overlayReady) tr("✓ الظهور فوق التطبيقات: مفعّل", "✓ Overlay: Granted")
+                                else tr("⚠ الظهور فوق التطبيقات: غير مفعّل", "⚠ Overlay: Not granted"),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (overlayReady) emerald else amber,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
                     if (!a11yReady) {
                         OutlinedButton(
                             onClick = {
@@ -243,7 +313,19 @@ fun MagicPortalScreen(
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(tr("تفعيل خدمة إمكانية الوصول لتشغيل الشريط العائم", "Enable Accessibility for Floating Rail"))
+                            Text(tr("تفعيل خدمة إمكانية الوصول لتشغيل الشريط العائم", "Enable Accessibility for Floating Tooltip"))
+                        }
+                    }
+                    if (!overlayReady) {
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    ctx.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}")))
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(tr("منح إذن الظهور فوق التطبيقات (Overlay)", "Grant Display Over Other Apps"))
                         }
                     }
                 }

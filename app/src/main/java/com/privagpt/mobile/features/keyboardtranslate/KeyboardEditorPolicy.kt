@@ -89,8 +89,20 @@ internal object KeyboardLayouts {
             listOf("🔥", "🎉", "🌟", "🌙", "🌈", "💡", "🙏", "💯")
         )
         KeyboardPage.LETTERS -> when (language) {
-            KeyboardLanguage.AR -> listOf("ضصثقفغعهخحج", "شسيبلاتنمكط", "ذدئءؤرىةوزظ").map(::chars)
-                .let { if (shift == Shift.OFF) it else listOf("أإآٱؤئىيةه", "ًٌٍَُِّْـ", "ذدزژگپچڤ").map(::chars) }
+            KeyboardLanguage.AR -> if (shift == Shift.OFF) {
+                // Standard Android Gboard / Arabic 101 layout (L -> R; root layoutDirection is LTR)
+                listOf(
+                    listOf("ض", "ص", "ث", "ق", "ف", "غ", "ع", "ه", "خ", "ح", "ج", "د"),
+                    listOf("ش", "س", "ي", "ب", "ل", "ا", "ت", "ن", "م", "ك", "ط"),
+                    listOf("ذ", "ئ", "ء", "ؤ", "ر", "لا", "ى", "ة", "و", "ز", "ظ")
+                )
+            } else {
+                listOf(
+                    listOf("أ", "إ", "آ", "ٱ", "ؤ", "ئ", "ى", "ة", "لأ", "لإ", "لآ"),
+                    chars("ًٌٍَُِّْـ"),
+                    chars("ذدزژگپچڤ")
+                )
+            }
             else -> when (language) {
                 KeyboardLanguage.FR -> listOf("azertyuiop", "qsdfghjklm", "wxcvbn")
                 KeyboardLanguage.DE -> listOf("qwertzuiopü", "asdfghjklöä", "yxcvbnmß")
@@ -123,14 +135,18 @@ internal object KeyboardLayouts {
             "!" -> "¡"
             else -> ""
         }
-        val arabic = when (base) {
-            "ا" -> "أإآٱ"
-            "ي" -> "ىئ"
-            "ه" -> "ة"
-            "و" -> "ؤ"
-            else -> ""
+        if (language == KeyboardLanguage.AR) {
+            val arabicAlts = when (base) {
+                "ا" -> listOf("أ", "إ", "آ", "ٱ")
+                "لا" -> listOf("لأ", "لإ", "لآ")
+                "ي" -> listOf("ى", "ئ")
+                "ه" -> listOf("ة")
+                "و" -> listOf("ؤ")
+                else -> emptyList()
+            }
+            return arabicAlts.filterNot { it == key }.distinct()
         }
-        return chars(if (language == KeyboardLanguage.AR) arabic else if (language == KeyboardLanguage.RU) {
+        return chars(if (language == KeyboardLanguage.RU) {
             if (base == "е") "ё" else ""
         } else common).map { casing(it, language, shift) }.filterNot { it == key }.distinct()
     }

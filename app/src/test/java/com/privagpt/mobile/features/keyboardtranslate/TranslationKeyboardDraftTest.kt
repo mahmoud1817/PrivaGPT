@@ -57,5 +57,53 @@ class TranslationKeyboardDraftTest {
         assertFalse(com.privagpt.mobile.features.magicportal.FloatingSmartPortalRail.shouldAllowTooltipForPackage("com.privagpt.mobile", "com.privagpt.mobile", emptySet()))
         assertFalse(com.privagpt.mobile.features.magicportal.FloatingSmartPortalRail.shouldAllowTooltipForPackage("com.bank.mobile", "com.privagpt.mobile", setOf("com.bank.mobile")))
         assertTrue(com.privagpt.mobile.features.magicportal.FloatingSmartPortalRail.shouldAllowTooltipForPackage("com.android.chrome", "com.privagpt.mobile", emptySet()))
+
+        // Copy trigger recognition and fail-closed clipboard payload gates
+        assertTrue(com.privagpt.mobile.features.magicportal.FloatingSmartPortalRail.isCopyActionLabel("Copy"))
+        assertTrue(com.privagpt.mobile.features.magicportal.FloatingSmartPortalRail.isCopyActionLabel("نسخ"))
+        assertFalse(com.privagpt.mobile.features.magicportal.FloatingSmartPortalRail.isCopyActionLabel("Share"))
+        assertTrue(com.privagpt.mobile.features.magicportal.FloatingSmartPortalRail.isCopyConfirmationAnnouncement("Copied to clipboard"))
+        assertTrue(com.privagpt.mobile.features.magicportal.FloatingSmartPortalRail.isCopyConfirmationAnnouncement("تم النسخ إلى الحافظة"))
+        assertFalse(com.privagpt.mobile.features.magicportal.FloatingSmartPortalRail.isSafeClipboardPayload(
+            foregroundPkg = "com.android.chrome",
+            ownPackage = "com.privagpt.mobile",
+            customBlockedPackages = emptySet(),
+            isClipboardFlaggedSensitive = true,
+            isFocusedNodeSensitive = false,
+            clipText = "hello world"
+        ))
+        assertFalse(com.privagpt.mobile.features.magicportal.FloatingSmartPortalRail.isSafeClipboardPayload(
+            foregroundPkg = "com.android.chrome",
+            ownPackage = "com.privagpt.mobile",
+            customBlockedPackages = emptySet(),
+            isClipboardFlaggedSensitive = false,
+            isFocusedNodeSensitive = true,
+            clipText = "hello world"
+        ))
+        assertFalse(com.privagpt.mobile.features.magicportal.FloatingSmartPortalRail.isSafeClipboardPayload(
+            foregroundPkg = "com.bank.app",
+            ownPackage = "com.privagpt.mobile",
+            customBlockedPackages = setOf("com.bank.app"),
+            isClipboardFlaggedSensitive = false,
+            isFocusedNodeSensitive = false,
+            clipText = "hello world"
+        ))
+        assertTrue(com.privagpt.mobile.features.magicportal.FloatingSmartPortalRail.isSafeClipboardPayload(
+            foregroundPkg = "com.android.chrome",
+            ownPackage = "com.privagpt.mobile",
+            customBlockedPackages = emptySet(),
+            isClipboardFlaggedSensitive = false,
+            isFocusedNodeSensitive = false,
+            clipText = "Hello browser paragraph"
+        ))
+        // Deferred clipboard-on-focus (clipText == null on Android 10+ background) allowed only for safe foreground package
+        assertTrue(com.privagpt.mobile.features.magicportal.FloatingSmartPortalRail.isSafeClipboardPayload(
+            foregroundPkg = "com.android.chrome",
+            ownPackage = "com.privagpt.mobile",
+            customBlockedPackages = emptySet(),
+            isClipboardFlaggedSensitive = false,
+            isFocusedNodeSensitive = false,
+            clipText = null
+        ))
     }
 }

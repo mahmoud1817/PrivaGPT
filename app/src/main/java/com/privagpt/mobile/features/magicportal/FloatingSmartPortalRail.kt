@@ -1,6 +1,7 @@
 package com.privagpt.mobile.features.magicportal
 
 import android.accessibilityservice.AccessibilityService
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -9,6 +10,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.text.InputType
 import android.text.TextUtils
 import android.view.Gravity
@@ -21,25 +23,35 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import com.privagpt.mobile.core.perception.PrivacyRedactor
 import com.privagpt.mobile.core.security.SecureKeyStore
+import com.privagpt.mobile.features.superhub.SuperToolActivity
 import com.privagpt.mobile.features.writing.ProcessTextActivity
 import com.privagpt.mobile.features.writing.WritingTransformAction
 import com.privagpt.mobile.ui.theme.AppLocale
 
 /**
- * Instant Floating Tooltip capsule bar over selected text using [WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY].
- * Bypasses Android's buried "⋮ More" overflow menu with one-tap pills:
- * Translate • Rewrite • Summarize • Ask AI + Close,
- * while strictly failing closed for protected/sensitive apps, password/sensitive views, and null/unknown packages.
+ * Instant Floating Tooltip capsule bar over selected or copied text using
+ * [WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY].
+ * Bypasses Android's buried "⋮ More" overflow menu — including over browsers (Chrome/Firefox/WebViews)
+ * via two fail-closed paths:
+ *  (a) Accessibility text selection events (`TYPE_VIEW_TEXT_SELECTION_CHANGED`).
+ *  (b) Instant Copy trigger (`OnPrimaryClipChangedListener` + browser Copy click/toast events).
+ * Strictly fails closed for banking/protected apps, password/sensitive views, sensitive clipboard items,
+ * and null/empty/unknown package names.
  */
 object FloatingSmartPortalRail {
 
     private const val PREF_AUTO_RAIL = "smart_portal_auto_rail_enabled"
+    private const val PREF_COPY_TRIGGER = "smart_portal_copy_trigger_enabled"
     private const val AUTO_DISMISS_MS = 7_500L
+    private const val COPY_DEBOUNCE_MS = 1_400L
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var attachedView: View? = null
     private var attachedWm: WindowManager? = null
     private var dismissRunnable: Runnable? = null
+    private var pendingCopyRunnable: Runnable? = null
+    private var lastCopyTriggerElapsedMs: Long = 0L
+    private var lastTriggeredClip: String? = null
 
     fun isEnabled(context: Context): Boolean =
         context.getSharedPreferences(SecureKeyStore.PUBLIC_PREFS, Context.MODE_PRIVATE)
@@ -51,6 +63,18 @@ object FloatingSmartPortalRail {
             .putBoolean(PREF_AUTO_RAIL, enabled)
             .apply()
         if (!enabled) dismiss()
+    }
+
+    fun isCopyTriggerEnabled(context: Context): Boolean =
+        context.getSharedPreferences(SecureKeyStore.PUBLIC_PREFS, Context.MODE_PRIVATE)
+            .getBoolean(PREF_COPY_TRIGGER, true)
+
+    fun setCopyTriggerEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(SecureKeyStore.PUBLIC_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(PREF_COPY_TRIGGER, enabled)
+            .apply()
+        if (!enabled) cancelPendingCopyTrigger()
     }
 
     /** Fail-closed package gate: rejects null, empty, unknown, own app, SystemUI, and protected/banking apps. */
@@ -67,63 +91,237 @@ object FloatingSmartPortalRail {
         return true
     }
 
+    /** Recognizes explicit "Copy" button labels in browser/OS selection bars (Chrome, Firefox, WebViews). */
+    internal fun isCopyActionLabel(label: CharSequence?): Boolean {
+        val normalized = label?.toString()?.trim()?.lowercase().orEmpty()
+        if (normalized.isEmpty() || normalized.length > 32) return false
+        return normalized == "copy" ||
+            normalized == "copy text" ||
+            normalized == "نسخ" ||
+            normalized == "نسخ النص" ||
+            normalized == "copier" ||
+            normalized == "kopieren" ||
+            normalized == "copiar"
+    }
+
+    /** Recognizes clipboard confirmation announcements/toasts from browsers or OS. */
+    internal fun isCopyConfirmationAnnouncement(text: CharSequence?): Boolean {
+        val normalized = text?.toString()?.trim()?.lowercase().orEmpty()
+        if (normalized.isEmpty() || normalized.length > 80) return false
+        return normalized.contains("copied") ||
+            normalized.contains("تم النسخ") ||
+            normalized.contains("تم نسخ") ||
+            normalized.contains("نُسخ")
+    }
+
+    /** Pure policy check for clipboard payload safety before showing the tooltip. */
+    internal fun isSafeClipboardPayload(
+        foregroundPkg: String?,
+        ownPackage: String,
+        customBlockedPackages: Set<String>,
+        isClipboardFlaggedSensitive: Boolean,
+        isFocusedNodeSensitive: Boolean,
+        clipText: String?
+    ): Boolean {
+        if (!shouldAllowTooltipForPackage(foregroundPkg, ownPackage, customBlockedPackages)) return false
+        if (isClipboardFlaggedSensitive || isFocusedNodeSensitive) return false
+        if (clipText != null) {
+            val trimmed = clipText.trim()
+            if (trimmed.length < 2) return false
+            if (MagicPortalEngine.analyze(trimmed, isClipboardFlaggedSensitive = false).isSensitive) return false
+        }
+        return true
+    }
+
     fun onAccessibilityEvent(
         service: AccessibilityService,
         event: AccessibilityEvent,
-        customBlockedPackages: Set<String>
+        customBlockedPackages: Set<String>,
+        foregroundPackageProvider: () -> String? = { event.packageName?.toString() }
     ) {
         val type = event.eventType
         if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val pkg = event.packageName?.toString().orEmpty()
-            if (pkg != service.packageName) dismiss()
+            if (pkg != service.packageName) {
+                cancelPendingCopyTrigger()
+                dismiss()
+            }
             return
         }
-        if (type != AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED) return
         if (!isEnabled(service)) {
+            cancelPendingCopyTrigger()
             dismiss()
             return
         }
 
-        val eventPkg = event.packageName?.toString()
-        if (!shouldAllowTooltipForPackage(eventPkg, service.packageName, customBlockedPackages)) {
-            dismiss()
+        // Path (a): Direct text selection event (standard Android EditText / TextView)
+        if (type == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED) {
+            val eventPkg = event.packageName?.toString()
+            if (!shouldAllowTooltipForPackage(eventPkg, service.packageName, customBlockedPackages)) {
+                dismiss()
+                return
+            }
+            val source = runCatching { event.source }.getOrNull()
+            try {
+                val nodePkg = source?.packageName?.toString()
+                if (nodePkg != null && !shouldAllowTooltipForPackage(nodePkg, service.packageName, customBlockedPackages)) {
+                    dismiss()
+                    return
+                }
+                val selected = extractSafeSelectedText(event, source)
+                if (selected.isNullOrBlank()) {
+                    dismiss()
+                    return
+                }
+                val anchorY = computeAnchorTopPx(service, source)
+                mainHandler.post {
+                    showTooltip(service, selected, anchorY)
+                }
+            } finally {
+                @Suppress("DEPRECATION")
+                runCatching { source?.recycle() }
+            }
             return
         }
 
-        val source = runCatching { event.source }.getOrNull()
-        try {
-            val nodePkg = source?.packageName?.toString()
-            if (nodePkg != null && !shouldAllowTooltipForPackage(nodePkg, service.packageName, customBlockedPackages)) {
-                dismiss()
-                return
+        // Path (b): Instant Copy trigger over browsers (Chrome/Firefox/WebViews) & non-sensitive apps
+        if (!isCopyTriggerEnabled(service)) return
+
+        val isCopyClick = type == AccessibilityEvent.TYPE_VIEW_CLICKED && (
+            isCopyActionLabel(event.contentDescription) ||
+                event.text.orEmpty().any { isCopyActionLabel(it) }
+            )
+        val isCopyToast = (type == AccessibilityEvent.TYPE_ANNOUNCEMENT ||
+            type == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) &&
+            event.text.orEmpty().any { isCopyConfirmationAnnouncement(it) }
+
+        if (!isCopyClick && !isCopyToast) return
+
+        val candidatePkg = event.packageName?.toString()?.trim().orEmpty()
+        val resolvedPkg = if (candidatePkg.isEmpty() || candidatePkg == "com.android.systemui" || candidatePkg == "android") {
+            foregroundPackageProvider()
+        } else {
+            candidatePkg
+        }
+        if (!shouldAllowTooltipForPackage(resolvedPkg, service.packageName, customBlockedPackages)) {
+            dismiss()
+            return
+        }
+        if (hasSensitiveFocusedNode(service)) {
+            dismiss()
+            return
+        }
+        val anchorY = computeDefaultBrowserAnchorPx(service)
+        scheduleCopyTooltip(service, resolvedPkg, customBlockedPackages, anchorY, delayMs = if (isCopyClick) 180L else 60L)
+    }
+
+    /** Called by [PrivaAccessibilityService]'s clipboard listener when a copy occurs. */
+    fun onClipboardChanged(
+        service: AccessibilityService,
+        foregroundPkg: String?,
+        customBlockedPackages: Set<String>
+    ) {
+        if (!isEnabled(service) || !isCopyTriggerEnabled(service)) return
+        if (!shouldAllowTooltipForPackage(foregroundPkg, service.packageName, customBlockedPackages)) {
+            dismiss()
+            return
+        }
+        if (hasSensitiveFocusedNode(service)) {
+            dismiss()
+            return
+        }
+        val anchorY = computeDefaultBrowserAnchorPx(service)
+        scheduleCopyTooltip(service, foregroundPkg, customBlockedPackages, anchorY, delayMs = 60L)
+    }
+
+    private fun scheduleCopyTooltip(
+        service: AccessibilityService,
+        foregroundPkg: String?,
+        customBlockedPackages: Set<String>,
+        anchorY: Int,
+        delayMs: Long
+    ) {
+        cancelPendingCopyTrigger()
+        val runnable = Runnable {
+            pendingCopyRunnable = null
+            if (!isEnabled(service) || !isCopyTriggerEnabled(service)) return@Runnable
+            if (!shouldAllowTooltipForPackage(foregroundPkg, service.packageName, customBlockedPackages)) {
+                dismissInternal()
+                return@Runnable
             }
-            val selected = extractSafeSelectedText(event, source)
-            if (selected.isNullOrBlank()) {
-                dismiss()
-                return
+            if (hasSensitiveFocusedNode(service)) {
+                dismissInternal()
+                return@Runnable
             }
-            val anchorY = computeAnchorTopPx(service, source)
-            mainHandler.post {
-                showTooltip(service, selected, anchorY)
+
+            val cm = service.getSystemService(ClipboardManager::class.java)
+            val clip = runCatching { cm?.primaryClip }.getOrNull()
+            val clipSensitive = clip != null && PrivacyRedactor.isClipboardMarkedSensitive(clip)
+            val clipText = if (clip != null && clip.itemCount > 0 && !clipSensitive) {
+                SmartPortalEntry.limit(clip.getItemAt(0)?.coerceToText(service)?.toString().orEmpty().trim())
+                    .takeIf { it.isNotBlank() }
+            } else null
+
+            if (!isSafeClipboardPayload(
+                    foregroundPkg = foregroundPkg,
+                    ownPackage = service.packageName,
+                    customBlockedPackages = customBlockedPackages,
+                    isClipboardFlaggedSensitive = clipSensitive,
+                    isFocusedNodeSensitive = false,
+                    clipText = clipText
+                )
+            ) {
+                dismissInternal()
+                return@Runnable
             }
+
+            val now = SystemClock.elapsedRealtime()
+            val dedupKey = clipText ?: "deferred:$foregroundPkg"
+            if (now - lastCopyTriggerElapsedMs < COPY_DEBOUNCE_MS && lastTriggeredClip == dedupKey) {
+                return@Runnable
+            }
+            lastCopyTriggerElapsedMs = now
+            lastTriggeredClip = dedupKey
+
+            // If clipText is null (Android 10+ background clipboard gate), tooltip pills hand off
+            // to focused ProcessTextActivity which safely reads & checks clipboard on focus.
+            showTooltip(service, clipText, anchorY)
+        }
+        pendingCopyRunnable = runnable
+        mainHandler.postDelayed(runnable, delayMs)
+    }
+
+    private fun cancelPendingCopyTrigger() {
+        pendingCopyRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingCopyRunnable = null
+    }
+
+    private fun hasSensitiveFocusedNode(service: AccessibilityService): Boolean {
+        val focused = runCatching {
+            service.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        }.getOrNull() ?: return false
+        return try {
+            isSensitiveNode(focused)
         } finally {
             @Suppress("DEPRECATION")
-            runCatching { source?.recycle() }
+            runCatching { focused.recycle() }
         }
+    }
+
+    private fun isSensitiveNode(node: AccessibilityNodeInfo): Boolean {
+        if (node.isPassword) return true
+        if (android.os.Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive) return true
+        val variation = node.inputType and InputType.TYPE_MASK_VARIATION
+        return variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+            variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
+            variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
+            variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
     }
 
     private fun extractSafeSelectedText(event: AccessibilityEvent, node: AccessibilityNodeInfo?): String? {
         if (event.isPassword) return null
         if (node != null) {
-            if (node.isPassword) return null
-            if (android.os.Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive) return null
-            val inputType = node.inputType
-            val variation = inputType and InputType.TYPE_MASK_VARIATION
-            if (variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
-                variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
-                variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
-                variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
-            ) return null
+            if (isSensitiveNode(node)) return null
 
             val nodeText = node.text?.toString().orEmpty()
             val selStart = node.textSelectionStart
@@ -145,9 +343,14 @@ object FloatingSmartPortalRail {
         return null
     }
 
+    private fun computeDefaultBrowserAnchorPx(context: Context): Int {
+        val dm = context.resources.displayMetrics
+        return (dm.heightPixels * 0.14f).toInt()
+    }
+
     private fun computeAnchorTopPx(context: Context, node: AccessibilityNodeInfo?): Int {
         val dm = context.resources.displayMetrics
-        val defaultY = (dm.heightPixels * 0.14f).toInt()
+        val defaultY = computeDefaultBrowserAnchorPx(context)
         if (node == null) return defaultY
         val rect = android.graphics.Rect()
         runCatching { node.getBoundsInScreen(rect) }
@@ -157,25 +360,32 @@ object FloatingSmartPortalRail {
         else (rect.bottom + dp(context, 12)).coerceIn(dp(context, 48), (dm.heightPixels * 0.72f).toInt())
     }
 
-    private fun launchQuickAction(service: AccessibilityService, selectedText: String, action: WritingTransformAction) {
+    private fun launchQuickAction(service: AccessibilityService, selectedText: String?, action: WritingTransformAction) {
         runCatching {
-            service.startActivity(
-                Intent(service, ProcessTextActivity::class.java).apply {
+            val intent = Intent(service, ProcessTextActivity::class.java).apply {
+                if (!selectedText.isNullOrBlank()) {
                     this.action = Intent.ACTION_PROCESS_TEXT
                     type = "text/plain"
                     putExtra(Intent.EXTRA_PROCESS_TEXT, selectedText)
                     putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, false)
-                    putExtra(ProcessTextActivity.EXTRA_AUTO_ACTION, action.name)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                } else {
+                    SuperToolActivity.attachInternalAuth(service, this)
+                    putExtra(ProcessTextActivity.EXTRA_UNIVERSAL_WRITING, true)
+                    putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true)
                 }
-            )
+                putExtra(ProcessTextActivity.EXTRA_AUTO_ACTION, action.name)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            }
+            service.startActivity(intent)
         }
     }
 
-    private fun showTooltip(service: AccessibilityService, selectedText: String, yPx: Int) {
+    private fun showTooltip(service: AccessibilityService, selectedText: String?, yPx: Int) {
         dismissInternal()
-        val analysis = MagicPortalEngine.analyze(selectedText)
-        if (analysis.isSensitive) return
+        if (selectedText != null) {
+            val analysis = MagicPortalEngine.analyze(selectedText)
+            if (analysis.isSensitive) return
+        }
 
         val wm = service.getSystemService(WindowManager::class.java) ?: return
         val isAr = AppLocale.isArabic(service)
@@ -273,7 +483,10 @@ object FloatingSmartPortalRail {
     }
 
     fun dismiss() {
-        mainHandler.post { dismissInternal() }
+        mainHandler.post {
+            cancelPendingCopyTrigger()
+            dismissInternal()
+        }
     }
 
     private fun dismissInternal() {

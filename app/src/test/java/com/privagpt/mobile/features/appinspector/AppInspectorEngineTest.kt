@@ -7,16 +7,16 @@ import org.junit.Test
 class AppInspectorEngineTest {
 
     @Test
-    fun `scores strictly on granted permissions and reserves red high band for risky granted combos`() {
-        // Everyday chat/camera app with Camera + Mic + foreground Location granted must NOT be red HIGH
-        val everydayApp = AppInspectorEngine.scorePermissions(
+    fun `lists only actually granted permissions neutrally and filters by capability`() {
+        val chatApp = AppInspectorEngine.inspectPermissions(
             packageName = "com.example.chat",
             appLabel = "Chat App",
             isSystemApp = false,
             requestedPermissions = listOf(
                 "android.permission.CAMERA",
                 "android.permission.RECORD_AUDIO",
-                "android.permission.ACCESS_FINE_LOCATION"
+                "android.permission.ACCESS_FINE_LOCATION",
+                "android.permission.READ_CONTACTS"
             ),
             grantedPermissions = listOf(
                 "android.permission.CAMERA",
@@ -24,68 +24,76 @@ class AppInspectorEngineTest {
                 "android.permission.ACCESS_FINE_LOCATION"
             )
         )
-        assertEquals(RiskBand.MEDIUM, everydayApp.riskBand)
-        assertEquals(34, everydayApp.riskScore)
-        assertTrue(PrivacyCapTag.MIC in everydayApp.grantedTags)
-        assertTrue(PrivacyCapTag.CAMERA in everydayApp.grantedTags)
+        assertEquals(3, chatApp.grantedTags.size)
+        assertEquals(3, chatApp.totalGrantedPermissions)
+        assertTrue(PrivacyCapTag.CAMERA in chatApp.grantedTags)
+        assertTrue(PrivacyCapTag.MIC in chatApp.grantedTags)
+        assertTrue(PrivacyCapTag.LOCATION in chatApp.grantedTags)
+        assertTrue(PrivacyCapTag.CONTACTS !in chatApp.grantedTags)
+        assertEquals("3 صلاحيات ممنوحة", AppInspectorEngine.formatGrantedCountLabel(chatApp.grantedTags.size, isAr = true))
 
-        // Requested dangerous permissions that were DENIED must NOT raise score or trigger red
-        val deniedDangerous = AppInspectorEngine.scorePermissions(
+        // Denied requested permissions must NEVER appear in grantedTags
+        val deniedApp = AppInspectorEngine.inspectPermissions(
             packageName = "com.example.denied",
-            appLabel = "Denied Tracker",
+            appLabel = "Denied App",
             isSystemApp = false,
             requestedPermissions = listOf(
                 "android.permission.READ_SMS",
                 "android.permission.READ_CALL_LOG",
-                "android.permission.REQUEST_INSTALL_PACKAGES",
-                "android.permission.SYSTEM_ALERT_WINDOW"
+                "android.permission.CAMERA",
+                "android.permission.READ_MEDIA_IMAGES"
             ),
             grantedPermissions = emptyList()
         )
-        assertEquals(RiskBand.LOW, deniedDangerous.riskBand)
-        assertEquals(0, deniedDangerous.riskScore)
-        assertTrue(deniedDangerous.grantedTags.isEmpty())
-        assertEquals(4, deniedDangerous.deniedTags.size)
+        assertTrue(deniedApp.grantedTags.isEmpty())
+        assertEquals(0, deniedApp.totalGrantedPermissions)
+        assertEquals("لا توجد صلاحيات ممنوحة", AppInspectorEngine.formatGrantedCountLabel(0, isAr = true))
 
-        // Genuinely risky GRANTED combination (SMS + Call Log + Installer = 78 >= 70) triggers HIGH
-        val highRisk = AppInspectorEngine.scorePermissions(
-            packageName = "com.example.spyware",
-            appLabel = "Spyware",
+        val galleryApp = AppInspectorEngine.inspectPermissions(
+            packageName = "com.example.gallery",
+            appLabel = "Gallery",
             isSystemApp = false,
-            requestedPermissions = listOf(
-                "android.permission.READ_SMS",
-                "android.permission.READ_CALL_LOG",
-                "android.permission.REQUEST_INSTALL_PACKAGES",
-                "android.permission.RECORD_AUDIO"
-            ),
-            grantedPermissions = listOf(
-                "android.permission.READ_SMS",
-                "android.permission.READ_CALL_LOG",
-                "android.permission.REQUEST_INSTALL_PACKAGES",
-                "android.permission.RECORD_AUDIO"
-            )
+            requestedPermissions = listOf("android.permission.READ_MEDIA_IMAGES"),
+            grantedPermissions = listOf("android.permission.READ_MEDIA_IMAGES")
         )
-        assertEquals(RiskBand.HIGH, highRisk.riskBand)
-        assertTrue(highRisk.riskScore >= 70)
+        assertEquals(listOf(PrivacyCapTag.FILES), galleryApp.grantedTags)
 
-        val safeSys = AppInspectorEngine.scorePermissions(
+        val sysCalc = AppInspectorEngine.inspectPermissions(
             packageName = "com.android.calc",
             appLabel = "Calculator",
             isSystemApp = true,
             requestedPermissions = listOf("android.permission.VIBRATE"),
             grantedPermissions = listOf("android.permission.VIBRATE")
         )
-        assertEquals(RiskBand.LOW, safeSys.riskBand)
-        assertEquals(0, safeSys.riskScore)
+        assertTrue(sysCalc.grantedTags.isEmpty())
 
-        val filtered = AppInspectorEngine.filterApps(
-            apps = listOf(safeSys, everydayApp, deniedDangerous, highRisk),
+        val micApps = AppInspectorEngine.filterApps(
+            apps = listOf(sysCalc, chatApp, deniedApp, galleryApp),
             query = "",
             requiredTag = PrivacyCapTag.MIC,
-            highRiskOnly = true,
+            onlyWithGrantedCapabilities = false,
             includeSystem = false
         )
-        assertEquals(1, filtered.size)
-        assertEquals("com.example.spyware", filtered.first().packageName)
+        assertEquals(1, micApps.size)
+        assertEquals("com.example.chat", micApps.first().packageName)
+
+        val filesApps = AppInspectorEngine.filterApps(
+            apps = listOf(sysCalc, chatApp, deniedApp, galleryApp),
+            query = "",
+            requiredTag = PrivacyCapTag.FILES,
+            onlyWithGrantedCapabilities = false,
+            includeSystem = false
+        )
+        assertEquals(1, filesApps.size)
+        assertEquals("com.example.gallery", filesApps.first().packageName)
+
+        val grantedOnly = AppInspectorEngine.filterApps(
+            apps = listOf(sysCalc, chatApp, deniedApp, galleryApp),
+            query = "",
+            requiredTag = null,
+            onlyWithGrantedCapabilities = true,
+            includeSystem = false
+        )
+        assertEquals(listOf("com.example.chat", "com.example.gallery"), grantedOnly.map { it.packageName })
     }
 }

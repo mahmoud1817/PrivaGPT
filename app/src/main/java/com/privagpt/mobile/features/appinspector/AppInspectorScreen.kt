@@ -10,6 +10,8 @@ import android.provider.Settings
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,12 +19,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -39,22 +41,24 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.privagpt.mobile.ui.components.ToolBackButton
-import com.privagpt.mobile.ui.theme.PrivaAmber
-import com.privagpt.mobile.ui.theme.PrivaCrimson
-import com.privagpt.mobile.ui.theme.PrivaCyan
-import com.privagpt.mobile.ui.theme.PrivaEmerald
+import com.privagpt.mobile.ui.theme.isArabicUi
+import com.privagpt.mobile.ui.theme.themeCardBorder
+import com.privagpt.mobile.ui.theme.themeCyan
 import com.privagpt.mobile.ui.theme.tr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AppInspectorScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
+    val isAr = isArabicUi()
+    val accent = themeCyan()
     var loading by remember { mutableStateOf(true) }
     var allApps by remember { mutableStateOf<List<InspectedAppSummary>>(emptyList()) }
     var search by remember { mutableStateOf("") }
     var selectedTag by remember { mutableStateOf<PrivacyCapTag?>(null) }
-    var highRiskOnly by remember { mutableStateOf(false) }
+    var onlyWithGranted by remember { mutableStateOf(false) }
     var includeSystem by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
@@ -79,7 +83,7 @@ fun AppInspectorScreen(onBack: () -> Unit) {
                         if (isGranted) add(perm)
                     }
                 }
-                AppInspectorEngine.scorePermissions(
+                AppInspectorEngine.inspectPermissions(
                     packageName = info.packageName,
                     appLabel = label,
                     isSystemApp = isSystem,
@@ -91,8 +95,14 @@ fun AppInspectorScreen(onBack: () -> Unit) {
         loading = false
     }
 
-    val filtered = remember(allApps, search, selectedTag, highRiskOnly, includeSystem) {
-        AppInspectorEngine.filterApps(allApps, search, selectedTag, highRiskOnly, includeSystem)
+    val filtered = remember(allApps, search, selectedTag, onlyWithGranted, includeSystem) {
+        AppInspectorEngine.filterApps(
+            apps = allApps,
+            query = search,
+            requiredTag = selectedTag,
+            onlyWithGrantedCapabilities = onlyWithGranted,
+            includeSystem = includeSystem
+        )
     }
 
     Column(
@@ -108,12 +118,12 @@ fun AppInspectorScreen(onBack: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             ToolBackButton(onBack = onBack)
-            Surface(shape = RoundedCornerShape(999.dp), color = PrivaCyan.copy(alpha = 0.16f)) {
+            Surface(shape = RoundedCornerShape(999.dp), color = accent.copy(alpha = 0.14f)) {
                 Text(
                     tr("فاحص الصلاحيات (${filtered.size})", "Permission Inspector (${filtered.size})"),
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                     style = MaterialTheme.typography.labelMedium,
-                    color = PrivaCyan,
+                    color = accent,
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -121,8 +131,8 @@ fun AppInspectorScreen(onBack: () -> Unit) {
 
         Text(
             tr(
-                "التقييم واللون الأحمر مبنيان على الصلاحيات الممنوحة فعلياً (GRANTED) فقط — الصلاحيات المرفوضة لا ترفع الخطورة.",
-                "Risk score and red alerts are calibrated strictly on actually GRANTED permissions — denied requests do not raise risk."
+                "يعرض الصلاحيات الممنوحة فعلياً (GRANTED) لكل تطبيق بصورة واضحة ومحايدة. اختر أي إذن أدناه لتصفية التطبيقات التي تملكه.",
+                "Lists only the permissions actually GRANTED to each app in a clean, neutral view. Pick any permission below to filter matching apps."
             ),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -145,40 +155,36 @@ fun AppInspectorScreen(onBack: () -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             FilterChip(
-                selected = selectedTag == null && !highRiskOnly,
-                onClick = { selectedTag = null; highRiskOnly = false },
+                selected = selectedTag == null && !onlyWithGranted,
+                onClick = { selectedTag = null; onlyWithGranted = false },
                 label = { Text(tr("الكل", "All")) }
             )
             FilterChip(
-                selected = highRiskOnly,
-                onClick = { highRiskOnly = !highRiskOnly },
-                label = { Text(tr("🚨 عالي الخطورة (70+)", "🚨 High Risk (70+)")) }
+                selected = onlyWithGranted,
+                onClick = { onlyWithGranted = !onlyWithGranted },
+                label = { Text(tr("لديها صلاحيات ممنوحة", "With granted permissions")) }
             )
             FilterChip(
                 selected = includeSystem,
                 onClick = { includeSystem = !includeSystem },
-                label = { Text(tr("📱 تضمين النظام", "📱 Include System")) }
+                label = { Text(tr("تضمين تطبيقات النظام", "Include system apps")) }
             )
             PrivacyCapTag.entries.forEach { tag ->
                 FilterChip(
                     selected = selectedTag == tag,
                     onClick = { selectedTag = if (selectedTag == tag) null else tag },
-                    label = { Text(tag.labelAr) }
+                    label = { Text(tag.localizedLabel(isAr)) }
                 )
             }
         }
 
-        filtered.take(60).forEach { app ->
-            val bandColor = when (app.riskBand) {
-                RiskBand.HIGH -> PrivaCrimson
-                RiskBand.MEDIUM -> PrivaAmber
-                RiskBand.LOW -> PrivaEmerald
-            }
+        filtered.take(80).forEach { app ->
             Card(
                 shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = bandColor.copy(alpha = 0.08f))
+                modifier = Modifier.fillMaxWidth().themeCardBorder(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
             ) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -193,36 +199,44 @@ fun AppInspectorScreen(onBack: () -> Unit) {
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Surface(shape = RoundedCornerShape(999.dp), color = bandColor.copy(alpha = 0.16f)) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer
+                        ) {
                             Text(
-                                "${app.riskScore}/100 • ${app.riskBand.labelAr}",
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                AppInspectorEngine.formatGrantedCountLabel(app.grantedTags.size, isAr),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = bandColor,
-                                fontWeight = FontWeight.Bold
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
                     }
 
                     if (app.grantedTags.isNotEmpty()) {
-                        Text(
-                            tr("ممنوحة فعلياً: ", "Granted: ") + app.grantedTags.joinToString(" • ") { it.labelAr },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = bandColor,
-                            fontWeight = FontWeight.Medium
-                        )
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            app.grantedTags.forEach { tag ->
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant
+                                ) {
+                                    Text(
+                                        text = tag.localizedLabel(isAr),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
                     } else {
                         Text(
-                            tr("لا توجد صلاحيات حساسة ممنوحة فعلياً ✓", "No sensitive permissions currently granted ✓"),
+                            tr("لا يملك صلاحيات وصول ممنوحة في الفئات الرئيسية.", "No main access permissions granted."),
                             style = MaterialTheme.typography.bodySmall,
-                            color = PrivaEmerald
-                        )
-                    }
-
-                    if (app.deniedTags.isNotEmpty()) {
-                        Text(
-                            tr("مطلوبة غير ممنوحة: ", "Not granted: ") + app.deniedTags.joinToString(" • ") { it.labelAr },
-                            style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -234,12 +248,13 @@ fun AppInspectorScreen(onBack: () -> Unit) {
                     ) {
                         Text(
                             tr(
-                                "الممنوحة: ${app.totalGrantedPermissions} من ${app.totalRequestedPermissions}",
-                                "Granted: ${app.totalGrantedPermissions} of ${app.totalRequestedPermissions}"
+                                "إجمالي أذونات النظام الممنوحة: ${app.totalGrantedPermissions}",
+                                "Total granted OS permissions: ${app.totalGrantedPermissions}"
                             ),
-                            style = MaterialTheme.typography.labelSmall
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Button(
+                        OutlinedButton(
                             onClick = {
                                 runCatching {
                                     ctx.startActivity(
@@ -250,7 +265,7 @@ fun AppInspectorScreen(onBack: () -> Unit) {
                                     )
                                 }
                             }
-                        ) { Text(tr("⚙️ مراجعة الصلاحيات", "⚙️ Manage")) }
+                        ) { Text(tr("مراجعة الصلاحيات", "Manage Permissions")) }
                     }
                 }
             }

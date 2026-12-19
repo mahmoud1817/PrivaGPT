@@ -28,10 +28,12 @@ import com.privagpt.mobile.BuildConfig
 import com.privagpt.mobile.data.db.PrivaDatabase
 import com.privagpt.mobile.features.assistanttrigger.AssistantShortcutsScreen
 import com.privagpt.mobile.features.keyboardtranslate.TranslationKeyboardService
+import com.privagpt.mobile.features.magicportal.FloatingSmartPortalRail
 import com.privagpt.mobile.features.privacy.PrivacyCenterScreen
 import com.privagpt.mobile.features.superhub.SuperToolId
 import com.privagpt.mobile.features.superhub.UnifiedToolCatalog
 import com.privagpt.mobile.features.widgets.WidgetsGalleryScreen
+import com.privagpt.mobile.service.accessibility.PrivaAccessibilityService
 import com.privagpt.mobile.service.overlay.FloatingAssistantOverlayService
 import com.privagpt.mobile.ui.PrivaViewModel
 import com.privagpt.mobile.ui.theme.*
@@ -141,9 +143,10 @@ internal fun SystemSettingsHubScreen(
             else -> {
                 val enginePanel = current.enginePanel()
                 if (enginePanel != null) {
+                    val effectivePanel = if (current == SettingsPage.ENGINE) EngineSettingsPanel.ALL else enginePanel
                     Column(Modifier.fillMaxSize()) {
                         SettingsBack(back)
-                        Box(Modifier.weight(1f)) { key(enginePanel) { AiEngineScreen(vm, enginePanel) } }
+                        Box(Modifier.weight(1f)) { key(effectivePanel) { AiEngineScreen(vm, effectivePanel) } }
                     }
                 } else SettingsSectionContent {
                     SettingsBack(back)
@@ -242,22 +245,96 @@ private fun pageTitle(page: SettingsPage): String = when (page) {
 private fun SettingsFloatingAssistant() {
     val ctx = LocalContext.current
     val running by FloatingAssistantOverlayService.isRunning.collectAsState()
+    val a11yReady by PrivaAccessibilityService.isConnected.collectAsState()
     var overlayAllowed by remember { mutableStateOf(Settings.canDrawOverlays(ctx)) }
+    var tooltipEnabled by remember { mutableStateOf(FloatingSmartPortalRail.isEnabled(ctx)) }
+    var copyTriggerEnabled by remember { mutableStateOf(FloatingSmartPortalRail.isCopyTriggerEnabled(ctx)) }
     var openFailed by remember { mutableStateOf(false) }
     var toggleFailed by remember { mutableStateOf(false) }
+    val emerald = themeEmerald()
+    val amber = themeAmber()
     LifecycleResumeEffect(ctx) {
         overlayAllowed = Settings.canDrawOverlays(ctx)
+        tooltipEnabled = FloatingSmartPortalRail.isEnabled(ctx)
+        copyTriggerEnabled = FloatingSmartPortalRail.isCopyTriggerEnabled(ctx)
         onPauseOrDispose { }
     }
-    Text(tr("يعرض زر المساعد فوق التطبيقات. لا يبدأ التسجيل أو قراءة الشاشة من هذه الصفحة.",
-        "Show the assistant button over other apps. This page does not start recording or reading the screen."))
-    if (!overlayAllowed) {
-        OutlinedButton(onClick = {
-            openFailed = runCatching {
-                ctx.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}")))
-            }.isFailure
-        }) { Text(tr("إدارة إذن الظهور فوق التطبيقات", "Manage display over other apps")) }
+    Text(tr("يعرض زر المساعد فوق التطبيقات والشريط العائم الفوري عند تحديد أو نسخ النص في التطبيقات غير الحساسة.",
+        "Controls the floating assistant button and instant floating tooltip for selected or copied text in non-sensitive apps."))
+
+    Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(tr("حالة الصلاحيات المطلوبة", "Required Permissions Status"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(tr("خدمة إمكانية الوصول (Accessibility)", "Accessibility Service"), style = MaterialTheme.typography.bodySmall)
+                Text(
+                    if (a11yReady) tr("✓ مفعّلة", "✓ Active") else tr("⚠ غير مفعّلة", "⚠ Off"),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = if (a11yReady) emerald else amber
+                )
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(tr("الظهور فوق التطبيقات (Overlay)", "Display Over Other Apps"), style = MaterialTheme.typography.bodySmall)
+                Text(
+                    if (overlayAllowed) tr("✓ ممنوح", "✓ Granted") else tr("⚠ غير ممنوح", "⚠ Not granted"),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = if (overlayAllowed) emerald else amber
+                )
+            }
+            if (!a11yReady) {
+                OutlinedButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        openFailed = runCatching {
+                            ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        }.isFailure
+                    }
+                ) { Text(tr("تفعيل خدمة إمكانية الوصول", "Open Accessibility Settings")) }
+            }
+            if (!overlayAllowed) {
+                OutlinedButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        openFailed = runCatching {
+                            ctx.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}")))
+                        }.isFailure
+                    }
+                ) { Text(tr("إدارة إذن الظهور فوق التطبيقات", "Manage Display Over Other Apps")) }
+            }
+        }
     }
+
+    Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(tr("الشريط العائم الفوري فوق التحديد", "Instant Floating Tooltip"), style = MaterialTheme.typography.titleSmall)
+                    Text(tr("أزرار ترجمة • إعادة صياغة • تلخيص • اسأل AI فوق النص المحدد (محظور عن البنوك وكلمات المرور).",
+                        "Shows Translate • Rewrite • Summarize • Ask AI pills over selected text (blocked in banking & password fields)."),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(checked = tooltipEnabled, onCheckedChange = {
+                    tooltipEnabled = it
+                    FloatingSmartPortalRail.setEnabled(ctx, it)
+                })
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(tr("مشغّل فوري عند النسخ (Copy) فوق المتصفحات", "Instant Copy Trigger over Browsers"), style = MaterialTheme.typography.titleSmall)
+                    Text(tr("يُظهر الشريط العائم فوراً عند نسخ نص في Chrome أو Firefox أو WebView.",
+                        "Displays the tooltip right after copying text in Chrome, Firefox, or WebViews."),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(checked = copyTriggerEnabled, enabled = tooltipEnabled, onCheckedChange = {
+                    copyTriggerEnabled = it
+                    FloatingSmartPortalRail.setCopyTriggerEnabled(ctx, it)
+                })
+            }
+        }
+    }
+
     OutlinedButton(enabled = overlayAllowed || running, onClick = {
         toggleFailed = runCatching {
             if (running) FloatingAssistantOverlayService.stop(ctx)
@@ -267,8 +344,8 @@ private fun SettingsFloatingAssistant() {
     }) { Text(if (running) tr("إخفاء الزر العائم", "Hide floating button") else tr("إظهار الزر العائم", "Show floating button")) }
     if (toggleFailed) Text(tr("تعذّر تغيير حالة المساعد العائم.", "Could not change the floating assistant state."),
         color = MaterialTheme.colorScheme.error)
-    if (openFailed) Text(tr("افتح إذن «الظهور فوق التطبيقات» من إعدادات Android.",
-        "Open Display over other apps in Android settings."), color = MaterialTheme.colorScheme.error)
+    if (openFailed) Text(tr("افتح إذن «الظهور فوق التطبيقات» أو «إمكانية الوصول» من إعدادات Android.",
+        "Open Display over other apps or Accessibility in Android settings."), color = MaterialTheme.colorScheme.error)
 }
 
 @Composable
