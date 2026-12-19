@@ -19,7 +19,26 @@ import java.nio.file.NoSuchFileException
 import java.nio.file.StandardCopyOption
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+
+internal class CloudConfigRevisionTracker(
+    initialRevision: Long = 0L,
+    private val persist: (Long) -> Unit = {}
+) {
+    private val lock = Any()
+    private val _revision = MutableStateFlow(initialRevision.coerceAtLeast(0L))
+    val flow: StateFlow<Long> = _revision.asStateFlow()
+    val current: Long
+        get() = _revision.value
+
+    fun bump(): Long = synchronized(lock) {
+        val next = (_revision.value + 1L).coerceAtLeast(1L)
+        persist(next)
+        _revision.value = next
+        next
+    }
+}
 
 enum class ApiPreset(
     val displayName: String,
@@ -67,6 +86,13 @@ class SecureKeyStore(context: Context) {
     val credentialStatus = _credentialStatus.asStateFlow()
     val credentialStorageUnavailable: Boolean
         get() = _credentialStatus.value != CredentialStorageStatus.AVAILABLE
+    private val cloudConfigRevisionTracker = CloudConfigRevisionTracker(
+        initialRevision = prefs.getLong(KEY_CLOUD_CONFIG_REVISION, 0L),
+        persist = { next -> prefs.edit { putLong(KEY_CLOUD_CONFIG_REVISION, next) } }
+    )
+    val cloudConfigRevisionFlow: StateFlow<Long> = cloudConfigRevisionTracker.flow
+    val cloudConfigRevision: Long
+        get() = cloudConfigRevisionTracker.current
 
     private fun selectedSlot(): String = try {
         Files.newInputStream(slotFile.toPath()).use { input ->
@@ -215,6 +241,7 @@ class SecureKeyStore(context: Context) {
                 openStore(selectedSlot()).setKey(origin, clean)
                 if (clean.isBlank()) cachedKeysByOrigin.remove(origin) else cachedKeysByOrigin[origin] = clean
                 _credentialStatus.value = CredentialStorageStatus.AVAILABLE
+                cloudConfigRevisionTracker.bump()
                 true
             } catch (error: Exception) {
                 markCredentialError(error)
@@ -259,19 +286,29 @@ class SecureKeyStore(context: Context) {
         prefs.edit {
             if (trimmed.isBlank()) remove(key) else putString(key, trimmed)
         }
+        cloudConfigRevisionTracker.bump()
     }
 
     var activeAiMode: PreferredAiMode
         get() = PreferredAiMode.fromStoredPreference(prefs.getString(KEY_ACTIVE_MODE, null))
-        set(value) = prefs.edit { putString(KEY_ACTIVE_MODE, value.name) }
+        set(value) {
+            prefs.edit { putString(KEY_ACTIVE_MODE, value.name) }
+            cloudConfigRevisionTracker.bump()
+        }
 
     var apiBaseUrl: String
         get() = prefs.getString(KEY_API_BASE_URL, ApiPreset.OPENROUTER.baseUrl).orEmpty()
-        set(value) = prefs.edit { putString(KEY_API_BASE_URL, value.trim()) }
+        set(value) {
+            prefs.edit { putString(KEY_API_BASE_URL, value.trim()) }
+            cloudConfigRevisionTracker.bump()
+        }
 
     var apiModel: String
         get() = prefs.getString(KEY_API_MODEL, "").orEmpty()
-        set(value) = prefs.edit { putString(KEY_API_MODEL, value.trim()) }
+        set(value) {
+            prefs.edit { putString(KEY_API_MODEL, value.trim()) }
+            cloudConfigRevisionTracker.bump()
+        }
 
     fun localModelForRole(role: ModelRole): String =
         if (role.localGgufSupported) prefs.getString("role_gguf_${role.preferenceId}", "").orEmpty() else ""
@@ -295,6 +332,7 @@ class SecureKeyStore(context: Context) {
         )
         if (key.isBlank()) return
         prefs.edit { if (model.isBlank()) remove(key) else putString(key, model.trim().take(250)) }
+        cloudConfigRevisionTracker.bump()
     }
 
     fun importedSafModels(): Set<String> = prefs.getStringSet("local_saf_models", emptySet()).orEmpty().toSet()
@@ -463,6 +501,7 @@ class SecureKeyStore(context: Context) {
         private const val KEY_PREFERRED_SPEECH_LANG = "preferred_speech_lang"
         private const val KEY_AUTO_VOICE_ASSIST = "auto_voice_on_assist_open"
         private const val KEY_AUTO_SPEAK_REPLY = "auto_speak_assist_reply"
+        private const val KEY_CLOUD_CONFIG_REVISION = "cloud_config_revision"
 
         /**
          * Lightweight cross-process read used by the `:core` VoiceInteractionSession.

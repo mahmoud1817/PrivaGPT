@@ -126,7 +126,8 @@ internal fun normalizeScreenTranslateBaseUrl(rawUrl: String): String {
 internal data class PendingUnverifiedImageApproval(
     val captureId: Long,
     val cloudBaseUrl: String,
-    val visionModel: String
+    val visionModel: String,
+    val settingsRevision: Long = 0L
 )
 
 internal data class ConsumedScreenTranslateConsent(
@@ -156,10 +157,17 @@ internal fun isScreenTranslateApprovalValid(
     approval: PendingUnverifiedImageApproval?,
     currentCaptureId: Long,
     cloudBaseUrl: String,
-    visionModel: String
+    visionModel: String,
+    currentSettingsRevision: Long = 0L
 ): Boolean {
     if (approval == null) return false
     if (currentCaptureId <= 0L || approval.captureId != currentCaptureId) return false
+    if (approval.settingsRevision < 0L ||
+        currentSettingsRevision < 0L ||
+        approval.settingsRevision != currentSettingsRevision
+    ) {
+        return false
+    }
     val approvedBaseUrl = normalizeScreenTranslateBaseUrl(approval.cloudBaseUrl)
     val currentBaseUrl = normalizeScreenTranslateBaseUrl(cloudBaseUrl)
     if (approvedBaseUrl.isBlank() || approvedBaseUrl != currentBaseUrl) return false
@@ -174,6 +182,7 @@ internal class ScreenTranslateApprovalStore {
         val captureId: Long,
         val cloudBaseUrl: String,
         val visionModel: String,
+        val settingsRevision: Long,
         val hasExplicitUnverifiedApproval: Boolean
     )
 
@@ -192,6 +201,7 @@ internal class ScreenTranslateApprovalStore {
         pendingConsent = null
         unverifiedApproval = if (
             approval.captureId > 0L &&
+            approval.settingsRevision >= 0L &&
             normalizeScreenTranslateBaseUrl(approval.cloudBaseUrl).isNotBlank() &&
             approval.visionModel.trim().isNotBlank()
         ) {
@@ -208,13 +218,15 @@ internal class ScreenTranslateApprovalStore {
     fun isRecordedApprovalValid(
         captureId: Long,
         currentBaseUrl: String,
-        currentVisionModel: String
+        currentVisionModel: String,
+        currentSettingsRevision: Long = 0L
     ): Boolean = synchronized(lock) {
         isScreenTranslateApprovalValid(
             approval = unverifiedApproval,
             currentCaptureId = captureId,
             cloudBaseUrl = currentBaseUrl,
-            visionModel = currentVisionModel
+            visionModel = currentVisionModel,
+            currentSettingsRevision = currentSettingsRevision
         )
     }
 
@@ -222,9 +234,10 @@ internal class ScreenTranslateApprovalStore {
         captureId: Long,
         currentBaseUrl: String,
         currentVisionModel: String,
-        requireExistingApproval: Boolean
+        requireExistingApproval: Boolean,
+        currentSettingsRevision: Long = 0L
     ): Boolean = synchronized(lock) {
-        if (captureId <= 0L) {
+        if (captureId <= 0L || currentSettingsRevision < 0L) {
             unverifiedApproval = null
             pendingConsent = null
             return false
@@ -238,7 +251,14 @@ internal class ScreenTranslateApprovalStore {
         }
         val recorded = unverifiedApproval
         val hasExplicitUnverified = if (recorded != null || requireExistingApproval) {
-            if (!isScreenTranslateApprovalValid(recorded, captureId, currentBaseUrl, currentVisionModel)) {
+            if (!isScreenTranslateApprovalValid(
+                    approval = recorded,
+                    currentCaptureId = captureId,
+                    cloudBaseUrl = currentBaseUrl,
+                    visionModel = currentVisionModel,
+                    currentSettingsRevision = currentSettingsRevision
+                )
+            ) {
                 unverifiedApproval = null
                 pendingConsent = null
                 return false
@@ -251,6 +271,7 @@ internal class ScreenTranslateApprovalStore {
             captureId = captureId,
             cloudBaseUrl = if (hasExplicitUnverified) recorded!!.cloudBaseUrl else currentBaseUrl,
             visionModel = if (hasExplicitUnverified) recorded!!.visionModel else cleanModel,
+            settingsRevision = currentSettingsRevision,
             hasExplicitUnverifiedApproval = hasExplicitUnverified
         )
         true
@@ -258,18 +279,26 @@ internal class ScreenTranslateApprovalStore {
 
     /**
      * Single-use consumption: clears both the pending consent binding and any unverified-screen
-     * approval regardless of outcome so neither can be replayed or survive a settings change.
+     * approval regardless of outcome so neither can be replayed or survive a settings change
+     * (including A -> B -> A oscillation tracked via monotonic settingsRevision).
      */
     fun consumeConsentForCapture(
         returnedCaptureId: Long,
         currentBaseUrl: String,
-        currentVisionModel: String
+        currentVisionModel: String,
+        currentSettingsRevision: Long = 0L
     ): ConsumedScreenTranslateConsent? = synchronized(lock) {
         val consent = pendingConsent
         val approval = unverifiedApproval
         pendingConsent = null
         unverifiedApproval = null
         if (consent == null || returnedCaptureId <= 0L || consent.captureId != returnedCaptureId) {
+            return null
+        }
+        if (consent.settingsRevision < 0L ||
+            currentSettingsRevision < 0L ||
+            consent.settingsRevision != currentSettingsRevision
+        ) {
             return null
         }
         val consentBase = normalizeScreenTranslateBaseUrl(consent.cloudBaseUrl)
@@ -279,7 +308,13 @@ internal class ScreenTranslateApprovalStore {
         val currentModel = currentVisionModel.trim()
         if (consentModel.isBlank() || consentModel != currentModel) return null
         if (consent.hasExplicitUnverifiedApproval &&
-            !isScreenTranslateApprovalValid(approval, returnedCaptureId, currentBaseUrl, currentVisionModel)
+            !isScreenTranslateApprovalValid(
+                approval = approval,
+                currentCaptureId = returnedCaptureId,
+                cloudBaseUrl = currentBaseUrl,
+                visionModel = currentVisionModel,
+                currentSettingsRevision = currentSettingsRevision
+            )
         ) {
             return null
         }
@@ -289,6 +324,18 @@ internal class ScreenTranslateApprovalStore {
             pinnedVisionModel = consentModel,
             hasExplicitUnverifiedApproval = consent.hasExplicitUnverifiedApproval
         )
+    }
+
+    fun onSettingsRevisionChanged(newRevision: Long): Boolean = synchronized(lock) {
+        val approvalStale = unverifiedApproval?.let { it.settingsRevision != newRevision } == true
+        val consentStale = pendingConsent?.let { it.settingsRevision != newRevision } == true
+        if (approvalStale || consentStale) {
+            unverifiedApproval = null
+            pendingConsent = null
+            true
+        } else {
+            false
+        }
     }
 
     fun invalidateIfMatching(captureId: Long) = synchronized(lock) {
@@ -308,13 +355,15 @@ internal fun launchConsentWithApprovalGuard(
     currentBaseUrl: String,
     currentVisionModel: String,
     requireExistingApproval: Boolean,
-    launchConsentActivity: (Long) -> Unit
+    launchConsentActivity: (Long) -> Unit,
+    currentSettingsRevision: Long = 0L
 ): ConsentLaunchResult {
     val prepared = store.prepareForConsentLaunch(
         captureId = captureId,
         currentBaseUrl = currentBaseUrl,
         currentVisionModel = currentVisionModel,
-        requireExistingApproval = requireExistingApproval
+        requireExistingApproval = requireExistingApproval,
+        currentSettingsRevision = currentSettingsRevision
     )
     if (!prepared) {
         store.invalidateAll()
@@ -335,6 +384,7 @@ internal fun shouldAbortPostCaptureUpload(
     hasExplicitUnverifiedApprovalForCapture: Boolean = false
 ): Boolean {
     if (localOnlyBlocked) return true
+    if (preSnap != null && postSnap == null) return true
     if (postSnap != null) {
         if (postSnap.blockedApp || postSnap.redactedCount > 0) return true
         val postPkg = postSnap.pkg.trim()
@@ -347,9 +397,8 @@ internal fun shouldAbortPostCaptureUpload(
         }
         return false
     }
-    // postSnap == null: abort if preSnap was verified (verification lost mid-capture)
-    // or if there is no explicit unverified-screen approval for this exact captureId.
-    if (preSnap != null && !hasExplicitUnverifiedApprovalForCapture) return true
+    // Both preSnap and postSnap are null: allow only with explicit unverified-screen approval
+    // bound to this exact captureId and settingsRevision.
     return !hasExplicitUnverifiedApprovalForCapture
 }
 
@@ -431,6 +480,7 @@ class ScreenTranslateOverlayService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var translateJob: Job? = null
+    private var configRevisionObserverJob: Job? = null
 
     private var windowManager: WindowManager? = null
     private var overlayView: ComposeView? = null
@@ -465,7 +515,8 @@ class ScreenTranslateOverlayService : Service() {
     private data class UnverifiedImageDisclosure(
         val captureId: Long,
         val cloudBase: String,
-        val visionModel: String
+        val visionModel: String,
+        val settingsRevision: Long
     )
     private var statusHint by mutableStateOf("اختار نوع الترجمة")
     private var result by mutableStateOf<ScreenTranslationResult?>(null)
@@ -478,6 +529,32 @@ class ScreenTranslateOverlayService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        ensureConfigRevisionObserver()
+    }
+
+    private fun ensureConfigRevisionObserver() {
+        if (configRevisionObserverJob != null) return
+        val keyStore = (application as PrivaGptApplication).container.keyStore
+        configRevisionObserverJob = serviceScope.launch {
+            var lastObservedRevision = keyStore.cloudConfigRevision
+            keyStore.cloudConfigRevisionFlow.collect { rev ->
+                if (rev != lastObservedRevision) {
+                    lastObservedRevision = rev
+                    approvalStore.onSettingsRevisionChanged(rev)
+                    approvalStore.invalidateAll()
+                    withContext(Dispatchers.Main) {
+                        if (pendingUnverifiedImage != null) {
+                            pendingUnverifiedImage = null
+                            statusHint = "تغيّرت إعدادات المزوّد أو النموذج؛ أعد المحاولة للتأكيد"
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent == null || intent.action == ACTION_STOP) {
@@ -592,9 +669,6 @@ class ScreenTranslateOverlayService : Service() {
     private fun startProjectionCapture(returnedCaptureId: Long, resultCode: Int, dataIntent: Intent) {
         val container = (application as PrivaGptApplication).container
         val language = targetLang
-        val cloudBaseUrl = container.keyStore.apiBaseUrl
-        val resolvedVisionModel = container.keyStore.cloudModelForRole(ModelRole.VISION, cloudBaseUrl)
-            .ifBlank { container.keyStore.apiModel.trim() }
 
         serviceScope.launch {
             val currentJob = coroutineContext[Job]
@@ -621,10 +695,15 @@ class ScreenTranslateOverlayService : Service() {
                         approvalStore.invalidateIfMatching(returnedCaptureId)
                     },
                     validateAndConsumeConsent = {
+                        val currentBaseUrl = container.keyStore.apiBaseUrl
+                        val currentVisionModel = container.keyStore.cloudModelForRole(ModelRole.VISION, currentBaseUrl)
+                            .ifBlank { container.keyStore.apiModel.trim() }
+                        val currentSettingsRevision = container.keyStore.cloudConfigRevision
                         val consumed = approvalStore.consumeConsentForCapture(
                             returnedCaptureId = returnedCaptureId,
-                            currentBaseUrl = cloudBaseUrl,
-                            currentVisionModel = resolvedVisionModel
+                            currentBaseUrl = currentBaseUrl,
+                            currentVisionModel = currentVisionModel,
+                            currentSettingsRevision = currentSettingsRevision
                         )
                         consumedConsent = consumed
                         consumed != null
@@ -667,11 +746,16 @@ class ScreenTranslateOverlayService : Service() {
                         val hasExplicitUnverified = consumedConsent?.hasExplicitUnverifiedApproval == true
                         if (!canUploadScreenTranslateImage(a11yConnected, preSnap, hasExplicitUnverified)) {
                             val nextId = approvalStore.startNewCapture()
+                            val latestBaseUrl = container.keyStore.apiBaseUrl
+                            val latestVisionModel = container.keyStore.cloudModelForRole(ModelRole.VISION, latestBaseUrl)
+                                .ifBlank { container.keyStore.apiModel.trim() }
+                            val latestRevision = container.keyStore.cloudConfigRevision
                             withContext(Dispatchers.Main) {
                                 pendingUnverifiedImage = UnverifiedImageDisclosure(
                                     captureId = nextId,
-                                    cloudBase = cloudBaseUrl,
-                                    visionModel = resolvedVisionModel.ifBlank { "—" }
+                                    cloudBase = latestBaseUrl,
+                                    visionModel = latestVisionModel.ifBlank { "—" },
+                                    settingsRevision = latestRevision
                                 )
                                 statusHint = "خدمة إمكانية الوصول غير مفعّلة للتحقق من الشاشة"
                             }
@@ -795,6 +879,7 @@ class ScreenTranslateOverlayService : Service() {
         val cloudBaseUrl = container.keyStore.apiBaseUrl
         val resolvedVisionModel = container.keyStore.cloudModelForRole(ModelRole.VISION, cloudBaseUrl)
             .ifBlank { container.keyStore.apiModel.trim() }
+        val settingsRevision = container.keyStore.cloudConfigRevision
         expanded = true
         isWorking = true
         result = null
@@ -819,7 +904,8 @@ class ScreenTranslateOverlayService : Service() {
                         !approvalStore.isRecordedApprovalValid(
                             captureId = activeCaptureId,
                             currentBaseUrl = cloudBaseUrl,
-                            currentVisionModel = resolvedVisionModel
+                            currentVisionModel = resolvedVisionModel,
+                            currentSettingsRevision = settingsRevision
                         )
                     ) {
                         approvalStore.invalidateAll()
@@ -842,7 +928,8 @@ class ScreenTranslateOverlayService : Service() {
                     val validApproval = approvalStore.isRecordedApprovalValid(
                         captureId = activeCaptureId,
                         currentBaseUrl = cloudBaseUrl,
-                        currentVisionModel = resolvedVisionModel
+                        currentVisionModel = resolvedVisionModel,
+                        currentSettingsRevision = settingsRevision
                     )
                     if (!canUploadScreenTranslateImage(a11y != null, snap, validApproval)) {
                         approvalStore.invalidateAll()
@@ -850,7 +937,8 @@ class ScreenTranslateOverlayService : Service() {
                             pendingUnverifiedImage = UnverifiedImageDisclosure(
                                 captureId = activeCaptureId,
                                 cloudBase = cloudBaseUrl,
-                                visionModel = resolvedVisionModel.ifBlank { "—" }
+                                visionModel = resolvedVisionModel.ifBlank { "—" },
+                                settingsRevision = settingsRevision
                             )
                             statusHint = "خدمة إمكانية الوصول غير مفعّلة للتحقق من الشاشة"
                         }
@@ -862,13 +950,18 @@ class ScreenTranslateOverlayService : Service() {
                         withContext(Dispatchers.Main) { statusHint = "اضبط نموذج رؤية سحابي متوافق الأول" }
                         return@launch
                     }
+                    val launchBaseUrl = container.keyStore.apiBaseUrl
+                    val launchVisionModel = container.keyStore.cloudModelForRole(ModelRole.VISION, launchBaseUrl)
+                        .ifBlank { container.keyStore.apiModel.trim() }
+                    val launchSettingsRevision = container.keyStore.cloudConfigRevision
                     val launchResult = withContext(Dispatchers.Main) {
                         launchConsentWithApprovalGuard(
                             store = approvalStore,
                             captureId = activeCaptureId,
-                            currentBaseUrl = cloudBaseUrl,
-                            currentVisionModel = resolvedVisionModel,
+                            currentBaseUrl = launchBaseUrl,
+                            currentVisionModel = launchVisionModel,
                             requireExistingApproval = requireRecordedApproval,
+                            currentSettingsRevision = launchSettingsRevision,
                             launchConsentActivity = { id ->
                                 ScreenTranslateConsentActivity.launch(this@ScreenTranslateOverlayService, id)
                             }
@@ -1316,7 +1409,8 @@ class ScreenTranslateOverlayService : Service() {
                                             val approval = PendingUnverifiedImageApproval(
                                                 captureId = disclosure.captureId,
                                                 cloudBaseUrl = disclosure.cloudBase,
-                                                visionModel = disclosure.visionModel
+                                                visionModel = disclosure.visionModel,
+                                                settingsRevision = disclosure.settingsRevision
                                             )
                                             pendingUnverifiedImage = null
                                             approvalStore.recordUnverifiedApproval(approval)
@@ -1511,6 +1605,8 @@ class ScreenTranslateOverlayService : Service() {
         workInProgress.set(false)
         measuredPosition = null
         _isRunning.value = false
+        configRevisionObserverJob?.cancel()
+        configRevisionObserverJob = null
         translateJob?.cancel()
         cleanupProjection()
         overlayView?.let { runCatching { windowManager?.removeViewImmediate(it) } }

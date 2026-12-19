@@ -8,6 +8,7 @@ import com.privagpt.mobile.features.chat.isChatToolBlockedForMode
 import com.privagpt.mobile.features.chat.sanitizeChatToolOutput
 import com.privagpt.mobile.service.accessibility.PrivaAccessibilityService
 import com.privagpt.mobile.shizuku.ToolExecutionResult
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -147,5 +148,93 @@ class AccessibilityCloudLeakageTest {
                 customBlocked = emptySet()
             )
         )
+    }
+
+    @Test
+    fun candidateRootCollectionFailsClosedOnMixedWindowsContainingAnyUnknownPackage() {
+        data class FakeWindowRoot(val id: String, val pkg: String?)
+
+        val ownPkg = "com.privagpt.mobile"
+        val validRoot = FakeWindowRoot("calc", "com.example.calculator")
+        val systemUiRoot = FakeWindowRoot("sysui", "com.android.systemui")
+        val ownRoot = FakeWindowRoot("own", ownPkg)
+        val bankingRoot = FakeWindowRoot("bank", "com.instapay.app")
+
+        // Mixed windows (valid root + null/blank/unknown root) MUST fail closed BEFORE filtering
+        // and MUST NOT fall back to activeRoot.
+        val unknownVariants = listOf(null, "", "   ", "unknown", "UNKNOWN")
+        for (badPkg in unknownVariants) {
+            val mixed = listOf(validRoot, FakeWindowRoot("mystery", badPkg))
+            val rawCollection = PrivaAccessibilityService.collectCandidateRootsFailClosed(
+                windowRoots = mixed,
+                activeRoot = validRoot,
+                ownPackage = ownPkg,
+                excludeOwnApp = true,
+                packageOf = { it.pkg }
+            )
+            assertTrue("Mixed roots with '$badPkg' must be rejected", rawCollection.isRejected)
+            assertEquals(
+                PrivaAccessibilityService.CandidateRootRejection.UNKNOWN_PACKAGE,
+                rawCollection.rejection
+            )
+            assertTrue("Rejected mixed roots must return empty list", rawCollection.roots.isEmpty())
+
+            val tapResolution = PrivaAccessibilityService.resolveTapTextCandidateRoots(
+                windowRoots = mixed,
+                activeRoot = validRoot,
+                ownPackage = ownPkg,
+                excludeOwnApp = true,
+                customBlocked = emptySet(),
+                packageOf = { it.pkg }
+            )
+            assertTrue("Tap resolution must fail closed for mixed roots with '$badPkg'", tapResolution.isRejected)
+            assertEquals(
+                PrivaAccessibilityService.CandidateRootRejection.UNKNOWN_PACKAGE,
+                tapResolution.rejection
+            )
+            assertTrue(tapResolution.roots.isEmpty())
+        }
+
+        // Mixed windows with a valid root + sensitive banking root must be rejected as BLOCKED_PACKAGE
+        val blockedResolution = PrivaAccessibilityService.resolveTapTextCandidateRoots(
+            windowRoots = listOf(validRoot, bankingRoot),
+            activeRoot = validRoot,
+            ownPackage = ownPkg,
+            excludeOwnApp = true,
+            customBlocked = emptySet(),
+            packageOf = { it.pkg }
+        )
+        assertEquals(
+            PrivaAccessibilityService.CandidateRootRejection.BLOCKED_PACKAGE,
+            blockedResolution.rejection
+        )
+        assertTrue(blockedResolution.roots.isEmpty())
+
+        // Clean mixed windows (systemui + own app + valid external app) succeed and filter out systemui/own
+        val validResolution = PrivaAccessibilityService.resolveTapTextCandidateRoots(
+            windowRoots = listOf(systemUiRoot, ownRoot, validRoot),
+            activeRoot = null,
+            ownPackage = ownPkg,
+            excludeOwnApp = true,
+            customBlocked = emptySet(),
+            packageOf = { it.pkg }
+        )
+        assertFalse(validResolution.isRejected)
+        assertEquals(listOf(validRoot), validResolution.roots)
+
+        // Empty window list with unknown activeRoot must fail closed
+        val unknownActive = PrivaAccessibilityService.resolveTapTextCandidateRoots(
+            windowRoots = emptyList(),
+            activeRoot = FakeWindowRoot("active_unknown", null),
+            ownPackage = ownPkg,
+            excludeOwnApp = true,
+            customBlocked = emptySet(),
+            packageOf = { it.pkg }
+        )
+        assertEquals(
+            PrivaAccessibilityService.CandidateRootRejection.UNKNOWN_PACKAGE,
+            unknownActive.rejection
+        )
+        assertTrue(unknownActive.roots.isEmpty())
     }
 }

@@ -3,6 +3,7 @@ package com.privagpt.mobile.features.circlesearch
 import com.privagpt.mobile.core.hardware.PreferredAiMode
 import com.privagpt.mobile.core.perception.ScreenSnapshot
 import com.privagpt.mobile.core.perception.ScreenSource
+import com.privagpt.mobile.core.security.CloudConfigRevisionTracker
 import com.privagpt.mobile.features.screentranslate.ConsentLaunchResult
 import com.privagpt.mobile.features.screentranslate.PendingUnverifiedImageApproval
 import com.privagpt.mobile.features.screentranslate.ScreenTranslateApprovalStore
@@ -592,5 +593,186 @@ class CircleVisionPrivacyGateTest {
         assertTrue(caughtInitFailure)
         assertEquals("Projection cleanup must run when initProjection throws", 1, initThrowCleanup)
         assertEquals("Work lock must be released when initProjection throws", 1, initThrowRelease)
+    }
+
+    @Test
+    fun screenTranslateApprovalInvalidatedOnAtoBtoASettingsOscillationViaRevision() = runBlocking {
+        val baseUrlA = "https://openrouter.ai/api/v1"
+        val modelA = "google/gemini-2.5-flash"
+        val tracker = CloudConfigRevisionTracker(initialRevision = 10L)
+
+        // 1. User approves unverified capture at config A (revision = 10)
+        val revAtApproval = tracker.current
+        val store = ScreenTranslateApprovalStore()
+        val captureId = store.startNewCapture()
+        val approvalAtA = PendingUnverifiedImageApproval(
+            captureId = captureId,
+            cloudBaseUrl = baseUrlA,
+            visionModel = modelA,
+            settingsRevision = revAtApproval
+        )
+        store.recordUnverifiedApproval(approvalAtA)
+        assertEquals(
+            ConsentLaunchResult.LAUNCHED,
+            launchConsentWithApprovalGuard(
+                store = store,
+                captureId = captureId,
+                currentBaseUrl = baseUrlA,
+                currentVisionModel = modelA,
+                requireExistingApproval = true,
+                currentSettingsRevision = revAtApproval,
+                launchConsentActivity = {}
+            )
+        )
+
+        // 2. While waiting for system MediaProjection consent, settings change A -> B -> A.
+        // Even if the immediate observer hadn't fired yet, monotonic revision catches the oscillation.
+        val revAtB = tracker.bump()
+        val revBackAtA = tracker.bump()
+        assertEquals(11L, revAtB)
+        assertEquals(12L, revBackAtA)
+
+        // 3. Even though baseUrl and model strings are identical to A, revision mismatch MUST reject!
+        assertFalse(
+            "A -> B -> A must invalidate PendingUnverifiedImageApproval via settingsRevision",
+            isScreenTranslateApprovalValid(
+                approval = approvalAtA,
+                currentCaptureId = captureId,
+                cloudBaseUrl = baseUrlA,
+                visionModel = modelA,
+                currentSettingsRevision = revBackAtA
+            )
+        )
+        var initCalled = false
+        var uploadCalled = false
+        var cleanupCount = 0
+        var releaseCount = 0
+        val outcome = runScreenTranslateCaptureGuarded(
+            tryAcquireWork = { true },
+            releaseWork = { releaseCount++ },
+            validateAndConsumeConsent = {
+                store.consumeConsentForCapture(
+                    returnedCaptureId = captureId,
+                    currentBaseUrl = baseUrlA,
+                    currentVisionModel = modelA,
+                    currentSettingsRevision = revBackAtA
+                ) != null
+            },
+            capturePreSnapshot = { null },
+            canProceedPreCapture = { true },
+            initProjection = { initCalled = true; true },
+            captureFrameFile = { null },
+            capturePostSnapshot = { null },
+            shouldAbortPostCapture = { _, _ -> false },
+            upload = { uploadCalled = true },
+            cleanupProjection = { cleanupCount++ }
+        )
+        assertEquals(ScreenTranslateCaptureOutcome.CONSENT_INVALID, outcome)
+        assertFalse("Projection must not start after A -> B -> A settings oscillation", initCalled)
+        assertFalse("Upload must not occur after A -> B -> A settings oscillation", uploadCalled)
+        assertEquals(1, cleanupCount)
+        assertEquals(1, releaseCount)
+
+        // 4. Immediate settings change event also clears pending approval and consent immediately at A -> B
+        val captureId2 = store.startNewCapture()
+        val revBeforeChange = tracker.current
+        store.recordUnverifiedApproval(
+            PendingUnverifiedImageApproval(
+                captureId = captureId2,
+                cloudBaseUrl = baseUrlA,
+                visionModel = modelA,
+                settingsRevision = revBeforeChange
+            )
+        )
+        assertEquals(
+            ConsentLaunchResult.LAUNCHED,
+            launchConsentWithApprovalGuard(
+                store = store,
+                captureId = captureId2,
+                currentBaseUrl = baseUrlA,
+                currentVisionModel = modelA,
+                requireExistingApproval = true,
+                currentSettingsRevision = revBeforeChange,
+                launchConsentActivity = {}
+            )
+        )
+        assertTrue(store.hasRecordedApproval())
+        assertTrue(store.hasPendingConsent())
+        val revAfterChange = tracker.bump()
+        assertTrue(
+            "Settings change notification must immediately invalidate pending approval & consent",
+            store.onSettingsRevisionChanged(revAfterChange)
+        )
+        assertFalse(store.hasRecordedApproval())
+        assertFalse(store.hasPendingConsent())
+    }
+
+    @Test
+    fun lostPostSnapVerificationAbortsEvenWithExplicitUnverifiedApprovalAndCleansUp() = runBlocking {
+        val cleanNewsSnap = ScreenSnapshot(
+            pkg = "com.example.news",
+            ts = System.currentTimeMillis(),
+            extractionMs = 2L,
+            source = ScreenSource.ASSIST_STRUCTURE,
+            nodes = emptyList(),
+            blockedApp = false
+        )
+
+        // Losing verification mid-capture (preSnap != null && postSnap == null) MUST abort
+        // unconditionally even when hasExplicitUnverifiedApprovalForCapture == true.
+        assertTrue(
+            "preSnap != null && postSnap == null must abort even when explicit approval is true",
+            shouldAbortPostCaptureUpload(
+                localOnlyBlocked = false,
+                preSnap = cleanNewsSnap,
+                postSnap = null,
+                hasExplicitUnverifiedApprovalForCapture = true
+            )
+        )
+        // Explicit unverified approval only permits null postSnap when preSnap was ALSO null.
+        assertFalse(
+            "preSnap == null && postSnap == null remains permitted only with explicit unverified approval",
+            shouldAbortPostCaptureUpload(
+                localOnlyBlocked = false,
+                preSnap = null,
+                postSnap = null,
+                hasExplicitUnverifiedApprovalForCapture = true
+            )
+        )
+
+        val tempFile = File.createTempFile("privagpt_lost_postsnap_explicit_", ".jpg").apply {
+            writeBytes(byteArrayOf(9, 8, 7, 6))
+        }
+        var uploadCalled = false
+        var postCaptureAbortedCalled = false
+        var cleanupCount = 0
+        var releaseCount = 0
+        val outcome = runScreenTranslateCaptureGuarded(
+            tryAcquireWork = { true },
+            releaseWork = { releaseCount++ },
+            validateAndConsumeConsent = { true },
+            capturePreSnapshot = { cleanNewsSnap },
+            canProceedPreCapture = { true },
+            initProjection = { true },
+            captureFrameFile = { tempFile },
+            capturePostSnapshot = { null },
+            shouldAbortPostCapture = { pre, post ->
+                shouldAbortPostCaptureUpload(
+                    localOnlyBlocked = false,
+                    preSnap = pre,
+                    postSnap = post,
+                    hasExplicitUnverifiedApprovalForCapture = true
+                )
+            },
+            upload = { uploadCalled = true },
+            cleanupProjection = { cleanupCount++ },
+            onPostCaptureAborted = { postCaptureAbortedCalled = true }
+        )
+        assertEquals(ScreenTranslateCaptureOutcome.ABORTED_POST_CAPTURE_TOCTOU, outcome)
+        assertFalse("Upload must be blocked when verification is lost mid-capture despite approval=true", uploadCalled)
+        assertTrue("Post-capture abort callback must fire", postCaptureAbortedCalled)
+        assertFalse("Temp screenshot file must be deleted on verification loss", tempFile.exists())
+        assertEquals("Projection cleanup must be called", 1, cleanupCount)
+        assertEquals("Work lock must be released", 1, releaseCount)
     }
 }
