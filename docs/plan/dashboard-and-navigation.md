@@ -1,8 +1,0 @@
-# Dashboard landing and navigation motion (staged)
-
-- Ordinary cold launches land on **Dashboard**. Dashboard is first in the tab bar, and Android Back returns from a tab to it before leaving. Preserve IDs 0–4 for existing widget and explicit links; a direct Chat link still opens Chat. Activity restore preserves the actual tab rather than unexpectedly redirecting to Dashboard. Translation setup deliberately opens the AI Engine panel, not the generic Dashboard.
-- The shared status strip shows the chosen general model and whether it is loaded or configured. Dashboard links directly to model management, the assistant shortcut mapping screen and quick pause switch, app language, appearance/reduced motion, permissions, device and translation keyboard. Pausing shortcut triggers does not delete mappings.
-- Use a short fade-through for top-level destinations and Dashboard subpages: fade the outgoing content out before composing incoming content. Avoid two concurrent destinations, duplicate permission/voice effects, arbitrary slide direction, and continuous work while idle. Animate banner height changes, honor the app's Reduce motion toggle and Android animator settings, and don't animate cold initial draw.
-- Tests: check standard/no valid landing, all existing explicit tab IDs, cold launch, rotation/restore, Back from each tab and subpage, model setup deep links from media and screen translation, rapid switching in RTL/LTR, and no animation with Reduce motion enabled. Physical interaction and dropped-frame checks are still required on the Honor. No APK until the owner authorizes release.
-
-See the [Compose animation guide](https://developer.android.com/develop/ui/compose/animation/quick-guide) for animated dimension changes.
