@@ -61,8 +61,24 @@ enum class ModelUnloadState { IDLE, WAITING, RELEASED, ALREADY_UNLOADED, FAILED 
 
 data class CloudDisclosureRequest(
     val providerKey: String,
-    val providerLabel: String
+    val providerLabel: String,
+    val requestedMode: PreferredAiMode = PreferredAiMode.CLOUD_OPENAI
 )
+
+/** Pure policy: returns a disclosure request when [mode] needs consent before it may be persisted. */
+internal fun cloudDisclosureRequestFor(
+    mode: PreferredAiMode,
+    baseUrl: String,
+    isAcknowledged: (String) -> Boolean
+): CloudDisclosureRequest? {
+    if (mode == PreferredAiMode.LOCAL_GGUF) return null
+    val base = baseUrl.trim()
+    if (base.isBlank() || ProviderErrorClassifier.isLocalOrLanUrl(base)) return null
+    val host = ProviderErrorClassifier.extractHost(base).ifBlank { base }
+    val key = "cloud:$host"
+    if (isAcknowledged(key)) return null
+    return CloudDisclosureRequest(providerKey = key, providerLabel = host, requestedMode = mode)
+}
 
 data class MeteredDownloadRequest(
     val modelId: String,
@@ -178,6 +194,17 @@ class EngineController(
     fun setAiMode(mode: PreferredAiMode) {
         if (isChatStreaming()) onStopChat()
         if (isAgentBusy()) onStopAgent()
+        val ks = container.keyStore
+        val request = cloudDisclosureRequestFor(mode, ks.apiBaseUrl, ks::isCloudProviderAcknowledged)
+        if (request != null) {
+            // Do not persist Cloud/Hybrid before the user acknowledges the disclosure.
+            _pendingCloudDisclosure.value = request
+            return
+        }
+        commitAiMode(mode)
+    }
+
+    private fun commitAiMode(mode: PreferredAiMode) {
         container.keyStore.activeAiMode = mode
         _engineConfig.update {
             it.copy(
@@ -188,33 +215,13 @@ class EngineController(
                 )
             )
         }
-        maybeTriggerCloudDisclosure(mode)
-    }
-
-    private fun maybeTriggerCloudDisclosure(mode: PreferredAiMode) {
-        val ks = container.keyStore
-        when (mode) {
-            PreferredAiMode.CLOUD_OPENAI, PreferredAiMode.HYBRID_LOCAL_CLOUD -> {
-                val base = ks.apiBaseUrl.trim()
-                if (base.isBlank() || ProviderErrorClassifier.isLocalOrLanUrl(base)) return
-                val host = ProviderErrorClassifier.extractHost(base).ifBlank { base }
-                val key = "cloud:$host"
-                if (!ks.isCloudProviderAcknowledged(key)) {
-                    _pendingCloudDisclosure.value = CloudDisclosureRequest(
-                        providerKey = key,
-                        providerLabel = host,
-                    )
-                }
-            }
-            PreferredAiMode.LOCAL_GGUF -> Unit
-        }
     }
 
     fun acknowledgeCloudDisclosure() {
-        _pendingCloudDisclosure.value?.let { req ->
-            container.keyStore.acknowledgeCloudProvider(req.providerKey)
-        }
+        val req = _pendingCloudDisclosure.value ?: return
+        container.keyStore.acknowledgeCloudProvider(req.providerKey)
         _pendingCloudDisclosure.value = null
+        commitAiMode(req.requestedMode)
     }
 
     fun cancelCloudDisclosureAndStayLocal() {

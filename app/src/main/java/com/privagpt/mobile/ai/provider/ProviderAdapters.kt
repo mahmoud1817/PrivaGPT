@@ -41,7 +41,7 @@ class LocalGgufProvider(
             ?: request.modelRole?.let(keyStore::localModelForRole)?.takeIf(String::isNotBlank)
             ?: keyStore.selectedLocalModelPath
         if (request.imageFile != null) {
-            return flow { emit(AiStreamEvent.Error("Local image inference is not available in this version.")) }
+            return flow { emit(AiStreamEvent.Error(AppLocale.pick("استدلال الصور على الجهاز غير متاح في هذا الإصدار.", "Local image inference is not available in this version."))) }
         }
         val localContext = buildString {
             if (request.contextBlock.isNotBlank()) {
@@ -137,7 +137,7 @@ class CloudOpenAiProvider(
 
     override fun streamGenerate(request: ProviderRequest): Flow<AiStreamEvent> {
         if (request.localChatContext != null) {
-            return flow { emit(AiStreamEvent.Error("Private chat context is local-only.")) }
+            return flow { emit(AiStreamEvent.Error(AppLocale.pick("سياق المحادثة الخاص يبقى على الجهاز فقط.", "Private chat context is local-only."))) }
         }
         val base = keyStore.apiBaseUrl.trim()
         EndpointOriginPolicy.validateRequestTransport(base)?.let { message ->
@@ -145,7 +145,7 @@ class CloudOpenAiProvider(
         }
         if (request.expectedCloudBaseUrl != null &&
             base.trimEnd('/') != request.expectedCloudBaseUrl.trim().trimEnd('/')) {
-            return flow { emit(AiStreamEvent.Error("The API endpoint changed. Review and approve the new destination before sending.")) }
+            return flow { emit(AiStreamEvent.Error(AppLocale.pick("تغيّر عنوان الـ API. راجع الوجهة الجديدة ووافق عليها قبل الإرسال.", "The API endpoint changed. Review and approve the new destination before sending."))) }
         }
         val apiKey = keyStore.getApiKeyForUrl(base)
         val model = request.modelRole?.let { keyStore.cloudModelForRole(it, base) }?.takeIf(String::isNotBlank)
@@ -164,11 +164,11 @@ class CloudOpenAiProvider(
             ))) }
         }
         if (model.isBlank()) {
-            return flow { emit(AiStreamEvent.Error("Select a cloud model in AI Engine settings.")) }
+            return flow { emit(AiStreamEvent.Error(AppLocale.pick("اختر نموذجًا سحابيًا من إعدادات محرك الذكاء الاصطناعي.", "Select a cloud model in AI Engine settings."))) }
         }
         if (apiKey.isBlank() && !ProviderErrorClassifier.isLocalOrLanUrl(base)) {
             return flow {
-                emit(AiStreamEvent.Error("HTTP 401: Missing API key. Configure a key for the selected Cloud API provider."))
+                emit(AiStreamEvent.Error(AppLocale.pick("HTTP 401: مفتاح API غير موجود. أضف مفتاحًا لمزوّد السحابة المختار.", "HTTP 401: Missing API key. Configure a key for the selected Cloud API provider.")))
             }
         }
         val fullUserPrompt = buildString {

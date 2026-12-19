@@ -365,3 +365,30 @@ Signed ARM64 review-only APK: `PrivaGPT-Preview-1.0.10-ARM64.apk`, `com.privagpt
 See [الإعدادات وأول تشغيل](settings-and-first-launch-ar.md), [العناوين والفقرات الكاملة](readable-headings-ar.md), and [أيقونات المزايا](feature-icons-ar.md). Verified on JDK 17, Android SDK 36, Gradle 8.14.9 with `-PprivaStandalone=true -PprivaOfflineOcr=true :app:compileDebugKotlin :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin`. Final offline rerun on the exact source succeeded in 46 seconds: 515 JVM tests in 148 suites, zero failures/errors/skips. Tests include first-run/upgrade gating, Settings routing and a long Arabic paragraph ending at its own boundary. Android instrumental test code compiled, but was not run. Node.js 24: all seven local signaling unit/integration tests in `server/index.test.mjs` passed (`npm ci --ignore-scripts`, `npm test`); not external WebRTC/device validation.
 
 Source archive only. No APK was assembled or signed. The device acceptance lists (clean install, upgrade, RTL/large fonts, keyboard, theme preview, and widgets on Honor) remain open.
+
+### 19 December 2026 · Final-Polish Source Hardening (`WO-01`..`WO-05`, source-only — no signed APK)
+
+See [MASTER_PLAN.md](../work_orders/MASTER_PLAN.md) and [CHANGELOG_FINAL.md](../work_orders/CHANGELOG_FINAL.md).
+
+#### Source-fixed & Host-verified
+- **Host Gradle command** (JDK 17, Android SDK 36, Gradle Wrapper 8.14.9):
+  ```powershell
+  .\gradlew.bat --no-daemon -PprivaStandalone=true -PprivaOfflineOcr=true :app:compileDebugKotlin :app:compileDebugAndroidTestKotlin :app:testDebugUnitTest
+  ```
+  Result: **552/552 JVM unit tests passed across 155 suites** (0 failures, 0 errors, 0 skips). Android instrumented test sources compiled (`compileDebugAndroidTestKotlin`), not executed on a physical device. (`:app:lintDebug` and `:app:assembleRelease` R8 builds for Preview and default packages were verified in `WO-04`.)
+- **Host Python checks (4/4 PASS):**
+  - `python docs/plan/checks/check_source_encoding.py` — PASS (`app/src/main/java`: 323 files, `app/src/test`: 155 files; strict UTF-8, zero raw mojibake).
+  - `python docs/plan/checks/check_room_migrations.py` — PASS (`1 → 6`, `2 → 6`, `3 → 6`, `4 → 6`, `5 → 6`: schema parity, vocalized Arabic FTS4 rebuild, retained rows, foreign keys and cascade).
+  - `python docs/plan/checks/check_ranked_fts.py` — PASS (relevance before LIMIT, Arabic `unicode61` punctuation/tashkeel/hamza/bare-stem recall behind 100 decoys, duplicate dedup).
+  - `python docs/plan/checks/check_chat_placeholder.py` — PASS (8 conditional DAO SQL cleanup cases).
+- **Verified architectural parity:**
+  - Bundled GGUF inference runs **CPU-only (`gpuLayers = 0`)** for cross-device stability.
+  - On-device PDF extraction & optional scanned-PDF OCR require **Android 15+ (`API 35`)**; on Android 14 devices (e.g., Infinix Smart 9), TXT/MD/CSV/JSON/DOCX work while PDF import is disabled.
+  - Room schema is **`v6`** (`unicode61` + normalized Arabic `searchContent` FTS4 index); `useLegacyPackaging = false` enforces 16 KiB `.so` alignment across both Preview and default Release packaging; `SuperToolActivity` / `ProcessTextActivity` exported surfaces enforce per-install internal auth tokens.
+  - `InAppCallActivity` blocks completely when Local-only mode is ON; when allowed, WebRTC signaling/STUN/TURN run inside the foreground WebView sandbox rather than OkHttp's per-request `PrivacyCenter` log. Secondary utility screens are deferred per `docs/work_orders/MASTER_PLAN.md`.
+  - Core UI guards (`WO-05`): `EngineController` defers persisting Cloud/Hybrid mode until Cloud Disclosure acknowledgment; `ModelStatusBar` / `ChatScreen` / `FilesQaScreen` reflect `PrivacyFirewall` Local-only state honestly and enforce 3 GB `ModelFit.WONT_FIT` warnings; in-app `"المساعد العائم"` buttons route through `MANUAL_ENTRY_COMPONENT`; `MagicPortalScreen` routes detected secrets to `ENCRYPTED_VAULT` instead of plaintext RAG.
+
+#### Device-pending acceptance matrix (NOT satisfied by host/JVM checks)
+- **Honor Win RT (Android 16):** in-place Room `v5 → v6` upgrade retention, Android Keystore lock/unlock & `FLAG_SECURE` recents masking, Shizuku `PROJECT_MEDIA` auto-grant & `uiautomator dump` cleanup, Honor Launcher static shortcuts/widgets/RTL/200% font, MediaProjection red-indicator dismissal after one-shot Screen Translate, and Local-only traffic check.
+- **Poco X3 Pro:** startup without resident models, unload/cancel behavior, and two-network WebRTC call SAS verification (paired with Honor).
+- **Infinix Smart 9 (Android 14, 3 GB RAM):** `TRIM_MEMORY_BACKGROUND` local-model eviction, `ModelFit.WONT_FIT` warning flow, and Android 14 document picker filtering (TXT/MD/CSV/JSON/DOCX enabled, PDF disabled).

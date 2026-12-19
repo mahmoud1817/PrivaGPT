@@ -21,7 +21,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.privagpt.mobile.ai.common.generationBlock
 import com.privagpt.mobile.ai.provider.ProviderErrorClassifier
+import com.privagpt.mobile.ai.local.CuratedModelCatalog
+import com.privagpt.mobile.ai.local.ModelFit
 import com.privagpt.mobile.core.hardware.PreferredAiMode
+import com.privagpt.mobile.core.privacy.PrivacyFirewall
 import com.privagpt.mobile.core.security.EndpointOriginPolicy
 import com.privagpt.mobile.features.chat.cloudChatReady
 import com.privagpt.mobile.ui.PrivaViewModel
@@ -34,6 +37,9 @@ internal fun ModelStatusBar(vm: PrivaViewModel, onManage: () -> Unit, modifier: 
     val runtime by vm.localRuntimeState.collectAsState()
     val chatBusy by vm.isChatStreaming.collectAsState()
     val agentBusy by vm.isAgentBusy.collectAsState()
+    val hardwareProfile by vm.hardwareProfile.collectAsState()
+    val localOnlyFlag by PrivacyFirewall.enabled.collectAsState()
+    val localOnly = localOnlyFlag || PrivacyFirewall.isBlocked()
     val localRoute = config.activeMode == PreferredAiMode.LOCAL_GGUF || config.activeMode == PreferredAiMode.HYBRID_LOCAL_CLOUD
     val hybrid = config.activeMode == PreferredAiMode.HYBRID_LOCAL_CLOUD
     val path = config.selectedLocalModelPath
@@ -53,13 +59,17 @@ internal fun ModelStatusBar(vm: PrivaViewModel, onManage: () -> Unit, modifier: 
         cloud -> config.apiModel
         else -> ""
     }
-    val healthy = if (localApplicable) loaded else selected.isNotBlank()
+    val cloudBlocked = !localApplicable && localOnly
+    val healthy = if (localApplicable) loaded else selected.isNotBlank() && !cloudBlocked
+    val wontFit = localInfo != null &&
+        CuratedModelCatalog.evaluateFit(localInfo.sizeMb, hardwareProfile) == ModelFit.WONT_FIT && !cloudBlocked
     val baseStatus = when {
         localApplicable && incompatible -> tr("النموذج غير مناسب للمحادثة", "Not a chat model")
         localApplicable && runtime.isLoading -> tr("جارٍ تحميل نموذج على الجهاز", "Loading an on-device model")
         localApplicable && loaded -> tr("محلي • محمّل في الذاكرة", "Local • loaded in memory")
         localApplicable && path.isNotBlank() -> tr("محلي • مختار وغير محمّل", "Local • selected, not loaded")
         localApplicable -> tr("لم تختَر نموذجًا محليًا", "No local model selected")
+        cloudBlocked -> tr("الوضع المحلي فقط نشط • السحابة محجوبة", "Local-only active • Cloud blocked")
         cloud -> tr("السحابة مضبوطة", "Cloud configured")
         else -> tr("النموذج السحابي غير مضبوط", "Cloud model not configured")
     }
@@ -89,7 +99,7 @@ internal fun ModelStatusBar(vm: PrivaViewModel, onManage: () -> Unit, modifier: 
             }
             if (canReload) {
                 TextButton(
-                    onClick = vm::loadSelectedLocalModel,
+                    onClick = { if (wontFit) onManage() else vm.loadSelectedLocalModel() },
                     enabled = !runtime.isLoading && !chatBusy && !agentBusy,
                     contentPadding = PaddingValues(horizontal = 7.dp)
                 ) { Text(tr("حمّل", "Load")) }

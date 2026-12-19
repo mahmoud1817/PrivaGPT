@@ -51,6 +51,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import android.os.Build
+import com.privagpt.mobile.core.privacy.PrivacyFirewall
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -101,6 +103,7 @@ fun FilesQaScreen(
 
     val ragDocs by vm.ragDocuments.collectAsState()
     val qaState by vm.filesQaState.collectAsState()
+    val localOnly by PrivacyFirewall.enabled.collectAsState()
     val runtime by vm.localRuntimeState.collectAsState()
     val engine by vm.engineConfig.collectAsState()
     var showLocalPicker by rememberSaveable { mutableStateOf(false) }
@@ -310,6 +313,23 @@ fun FilesQaScreen(
                 Text(tr("إيقاف الاستيراد", "Stop importing"))
             }
         }
+        if (qaState.mode == FilesQaMode.ONLINE && localOnly) {
+            Surface(
+                color = MaterialTheme.colorScheme.errorContainer,
+                shape = MaterialTheme.shapes.small,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    tr(
+                        "الوضع المحلي فقط نشط؛ أوقفه من مركز الخصوصية أو اختر وضع عدم الاتصال/البحث.",
+                        "Local-only mode is active; disable it in Privacy Center or use Offline / Search mode."
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.padding(10.dp)
+                )
+            }
+        }
         if (qaState.mode == FilesQaMode.ONLINE) {
             Text(
                 tr(
@@ -442,7 +462,8 @@ fun FilesQaScreen(
                 }
             } else {
                 FilledIconButton(
-                    enabled = questionDraft.isNotBlank() && ragDocs.isNotEmpty() && qaState.selectedDocIds?.isEmpty() != true,
+                    enabled = questionDraft.isNotBlank() && ragDocs.isNotEmpty() && qaState.selectedDocIds?.isEmpty() != true &&
+                        !(qaState.mode == FilesQaMode.ONLINE && localOnly),
                     onClick = { vm.askFilesOnly(questionDraft) }
                 ) {
                     Icon(Icons.AutoMirrored.Filled.Send, contentDescription = tr("إرسال", "Ask Files"))
@@ -865,6 +886,27 @@ fun FilesQaScreen(
         )
     }
 
+    qaState.pendingOnlineDisclosureTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { vm.dismissFilesOnlineDisclosure() },
+            title = { Text(tr("إرسال مقاطع من ملفاتك إلى السحابة؟", "Send file excerpts to the cloud?")) },
+            text = {
+                Text(
+                    tr(
+                        "سيُرسَل سؤالك والمقاطع المطابقة إلى ${target.origin} باستخدام النموذج ${target.model}.",
+                        "Your question and matching excerpts will be sent to ${target.origin} using model ${target.model}."
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { vm.approveFilesOnlineDisclosure() }) { Text(tr("موافق وإرسال", "Approve & send")) }
+            },
+            dismissButton = {
+                TextButton(onClick = { vm.dismissFilesOnlineDisclosure() }) { Text(tr("إلغاء", "Cancel")) }
+            }
+        )
+    }
+
     qaState.previewDocTitle?.let { docTitle ->
         val content = qaState.previewDocContent.orEmpty()
         AlertDialog(
@@ -925,10 +967,10 @@ private fun sourceLocation(hit: com.privagpt.mobile.ai.rag.RagMatch): String? {
 }
 
 
-private fun filesImportTypes(): Array<String> = arrayOf(
-    "text/*",
-    "application/json",
-    "application/xml",
-    "application/pdf",
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-)
+private fun filesImportTypes(): Array<String> = buildList {
+    add("text/*")
+    add("application/json")
+    add("application/xml")
+    if (Build.VERSION.SDK_INT >= 35) add("application/pdf")
+    add("application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+}.toTypedArray()

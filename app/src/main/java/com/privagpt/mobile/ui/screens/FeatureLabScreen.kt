@@ -260,7 +260,7 @@ fun FeatureLabScreen(
         ) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "🚀 المساعد البديل + الويدجيتس + 20 ميزة مستقلة",
+                    "🚀 المساعد البديل + الويدجيتس + 39 أداة متكاملة",
                     style = MaterialTheme.typography.titleSmall.copy(textDirection = TextDirection.Content)
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -277,11 +277,7 @@ fun FeatureLabScreen(
                         modifier = Modifier.weight(1f),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 9.dp),
                         onClick = {
-                            ctx.startActivity(
-                                Intent(ctx, AssistantPopupActivity::class.java).apply {
-                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                                }
-                            )
+                            runCatching { AssistantPopupActivity.launch(ctx) }
                         }
                     ) {
                         Icon(PrivaIcons.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))

@@ -262,7 +262,7 @@ fun DashboardScreen(
                         style = MaterialTheme.typography.bodySmall
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }) {
+                        Button(onClick = { runCatching { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } }) {
                             Text(tr("إعادة التفعيل", "Re-enable Service"))
                         }
                         OutlinedButton(
@@ -301,11 +301,7 @@ fun DashboardScreen(
                         modifier = Modifier.weight(1f),
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                         onClick = {
-                            ctx.startActivity(
-                                Intent(ctx, AssistantPopupActivity::class.java).apply {
-                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                                }
-                            )
+                            runCatching { AssistantPopupActivity.launch(ctx) }
                         }
                     ) {
                         Text(tr("المساعد العائم", "Assistant"), style = MaterialTheme.typography.labelMedium, maxLines = 1)
@@ -612,7 +608,7 @@ fun DashboardScreen(
                         ready = accessibilityReady,
                         emerald = emerald,
                         amber = amber,
-                        onClick = { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                        onClick = { runCatching { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } }
                     )
                     if (!accessibilityReady) {
                         StatusChip(
@@ -621,9 +617,7 @@ fun DashboardScreen(
                             emerald = emerald,
                             amber = amber,
                             onClick = {
-                                ctx.startActivity(
-                                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))
-                                )
+                                runCatching { ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))) }
                             }
                         )
                     }
@@ -648,9 +642,7 @@ fun DashboardScreen(
                         amber = amber,
                         onClick = {
                             if (!canOverlay) {
-                                ctx.startActivity(
-                                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}"))
-                                )
+                                runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}"))) }
                             }
                         }
                     )
@@ -684,9 +676,7 @@ fun DashboardScreen(
                         onClick = {
                             runCatching { ctx.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
                                 .onFailure {
-                                    ctx.startActivity(
-                                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))
-                                    )
+                                    runCatching { ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))) }
                                 }
                         }
                     )
@@ -715,9 +705,7 @@ fun DashboardScreen(
                     OutlinedButton(
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                         onClick = {
-                            ctx.startActivity(
-                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))
-                            )
+                            runCatching { ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))) }
                         }
                     ) {
                         Text(tr("إدارة من النظام", "Revoke in Settings"))
@@ -798,9 +786,7 @@ fun DashboardScreen(
                         amber = amber,
                         onClick = {
                             if (!canOverlay) {
-                                ctx.startActivity(
-                                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}"))
-                                )
+                                runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}"))) }
                             } else if (overlayRunning) {
                                 FloatingAssistantOverlayService.stop(ctx)
                             } else {
@@ -823,9 +809,7 @@ fun DashboardScreen(
                         onClick = {
                             when {
                                 liveSubRunning -> LiveSubtitleService.stop(ctx)
-                                !canOverlay -> ctx.startActivity(
-                                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}"))
-                                )
+                                !canOverlay -> runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}"))) }
                                 !hasMic -> {
                                     val perms = buildList {
                                         add(Manifest.permission.RECORD_AUDIO)
@@ -848,9 +832,7 @@ fun DashboardScreen(
                         onClick = {
                             when {
                                 callRunning -> CallInterpreterService.stop(ctx)
-                                !canOverlay -> ctx.startActivity(
-                                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}"))
-                                )
+                                !canOverlay -> runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}"))) }
                                 else -> CallInterpreterService.start(ctx)
                             }
                         }

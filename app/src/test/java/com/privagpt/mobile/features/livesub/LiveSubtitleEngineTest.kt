@@ -102,27 +102,31 @@ class LiveSubtitleEngineTest {
     }
 
     @Test
-    fun `cloud client routes AIza and gsk keys and enforces non-thinking flash-lite for realtime audio`() {
-        val (geminiBase, geminiKey) = OpenAiCompatibleClient.resolveEffectiveEndpoint(
+    fun `cloud client preserves configured origin without silent key-prefix rerouting and normalizes realtime audio model`() {
+        val (openRouterBase, geminiKey) = OpenAiCompatibleClient.resolveEffectiveEndpoint(
             baseUrl = "https://openrouter.ai/api/v1/",
             apiKey = "Bearer AIzaSyTestKey123"
         )
-        assertEquals("https://generativelanguage.googleapis.com/v1beta/openai", geminiBase)
+        assertEquals("https://openrouter.ai/api/v1", openRouterBase)
         assertEquals("AIzaSyTestKey123", geminiKey)
         assertEquals(
+            "google/gemini-2.5-flash",
+            OpenAiCompatibleClient.resolveFastRealtimeAudioModel(openRouterBase, "google/gemini-2.5-flash")
+        )
+        assertEquals(
             OpenAiCompatibleClient.GEMINI_FALLBACK_MODEL,
-            OpenAiCompatibleClient.resolveFastRealtimeAudioModel(geminiBase, "google/gemini-2.5-flash")
+            OpenAiCompatibleClient.resolveFastRealtimeAudioModel("https://generativelanguage.googleapis.com/v1beta/openai", "")
         )
 
-        val (groqBase, groqKey) = OpenAiCompatibleClient.resolveEffectiveEndpoint(
+        val (openRouterGroqBase, groqKey) = OpenAiCompatibleClient.resolveEffectiveEndpoint(
             baseUrl = "https://openrouter.ai/api/v1",
             apiKey = "gsk_testGroq999"
         )
-        assertEquals("https://api.groq.com/openai/v1", groqBase)
+        assertEquals("https://openrouter.ai/api/v1", openRouterGroqBase)
         assertEquals("gsk_testGroq999", groqKey)
         assertEquals(
             "whisper-large-v3-turbo",
-            OpenAiCompatibleClient.resolveFastRealtimeAudioModel(groqBase, "whisper-large-v3-turbo")
+            OpenAiCompatibleClient.resolveFastRealtimeAudioModel("https://api.groq.com/openai/v1", "whisper-large-v3-turbo")
         )
     }
 }

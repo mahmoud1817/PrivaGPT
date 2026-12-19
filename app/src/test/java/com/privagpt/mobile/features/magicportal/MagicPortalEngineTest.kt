@@ -83,5 +83,17 @@ class MagicPortalEngineTest {
             })
         }
     }
-}
 
+    @Test
+    fun `detectedSecretActionNeverRoutesToPlaintextRagIndex`() {
+        val secrets = listOf(
+            MagicPortalEngine.analyze("sk-proj_1234567890abcdefghijklmnop"),
+            MagicPortalEngine.analyze("4532 1100 9988 7766"),
+            MagicPortalEngine.analyze("anything", isClipboardFlaggedSensitive = true)
+        )
+        secrets.forEach { res ->
+            assertTrue(res.isSensitive)
+            assertFalse(res.actions.any { it.kind == MagicActionKind.SAVE_TO_FILES })
+            assertTrue(res.actions.any { it.kind == MagicActionKind.OPEN_ENCRYPTED_VAULT })
+        }
+    }}

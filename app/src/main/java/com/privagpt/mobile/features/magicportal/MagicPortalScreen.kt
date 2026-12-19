@@ -37,6 +37,8 @@ import androidx.compose.ui.unit.dp
 import com.privagpt.mobile.PrivaGptApplication
 import com.privagpt.mobile.core.perception.PrivacyRedactor
 import com.privagpt.mobile.core.privacy.PrivacyFirewall
+import com.privagpt.mobile.features.superhub.SuperToolActivity
+import com.privagpt.mobile.features.superhub.SuperToolId
 import com.privagpt.mobile.features.writing.ProcessTextActivity
 import com.privagpt.mobile.ui.components.ToolBackButton
 import com.privagpt.mobile.ui.theme.tr
@@ -111,6 +113,11 @@ fun MagicPortalScreen(
                         saving = false
                     }
                 }
+            }
+            MagicActionKind.OPEN_ENCRYPTED_VAULT -> {
+                // Detected secrets are never written into plaintext RAG chunks.
+                runCatching { SuperToolActivity.launch(ctx, SuperToolId.ENCRYPTED_VAULT) }
+                    .onFailure { feedbackBanner = noApp }
             }
             MagicActionKind.AI_WRITING -> launchIntent(
                 Intent(ctx, ProcessTextActivity::class.java).apply {
@@ -247,6 +254,7 @@ private fun actionLabel(kind: MagicActionKind): String = when (kind) {
     MagicActionKind.OPEN_MAPS -> tr("عرض العنوان على الخريطة", "Show in Maps")
     MagicActionKind.WEB_SEARCH -> tr("البحث على الويب", "Search the web")
     MagicActionKind.SAVE_TO_FILES -> tr("حفظ النص محليًا في ملفاتي", "Save text locally to My Files")
+    MagicActionKind.OPEN_ENCRYPTED_VAULT -> tr("فتح خزنة الأسرار المشفّرة (AES-256)", "Open Encrypted Hardware Vault (AES-256)")
     MagicActionKind.AI_WRITING -> tr("فتح أدوات الكتابة", "Open writing tools")
     MagicActionKind.SMART_NOTES -> tr("تنظيم النص في الملاحظات", "Organize in Smart Notes")
 }

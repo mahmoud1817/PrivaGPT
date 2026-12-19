@@ -194,6 +194,8 @@ class PrivaViewModel(application: Application, savedStateHandle: androidx.lifecy
     fun closeFilePreview() = filesQaController.closeDocumentPreview()
     fun stopFilesQa() = filesQaController.stop()
     fun askFilesOnly(rawQuestion: String) = filesQaController.ask(rawQuestion)
+    fun approveFilesOnlineDisclosure() = filesQaController.approveOnlineCloudDisclosure()
+    fun dismissFilesOnlineDisclosure() = filesQaController.dismissOnlineCloudDisclosure()
 
     fun moveFilesTextPage(forward: Boolean) = filesQaController.moveTextPage(forward)
 

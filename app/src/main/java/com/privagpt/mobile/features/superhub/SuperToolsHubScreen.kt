@@ -113,11 +113,7 @@ fun SuperToolsHubScreen(
                         Button(
                             modifier = Modifier.weight(1f),
                             onClick = {
-                                ctx.startActivity(
-                                    Intent(ctx, AssistantPopupActivity::class.java).apply {
-                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                                    }
-                                )
+                                runCatching { AssistantPopupActivity.launch(ctx) }
                             }
                         ) {
                             Text(tr("🚀 جرّب المساعد العائم", "🚀 Launch Overlay"), maxLines = 1, overflow = TextOverflow.Ellipsis)

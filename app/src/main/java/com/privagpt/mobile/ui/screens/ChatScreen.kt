@@ -114,6 +114,8 @@ import com.privagpt.mobile.R
 import com.privagpt.mobile.ai.common.ChatTurn
 import com.privagpt.mobile.ai.common.ModelRole
 import com.privagpt.mobile.core.privacy.PrivacyFirewall
+import com.privagpt.mobile.ai.local.CuratedModelCatalog
+import com.privagpt.mobile.ai.local.ModelFit
 import com.privagpt.mobile.features.chat.ChatDocument
 import com.privagpt.mobile.features.chat.ChatDocumentState
 import com.privagpt.mobile.features.chat.ChatDocumentCloudTarget
@@ -211,6 +213,10 @@ fun ChatScreen(
         }
     }
     var attachWeb by remember(activeSessionId) { mutableStateOf(false) }
+    val localOnly by PrivacyFirewall.enabled.collectAsState()
+    val hardwareProfile by vm.hardwareProfile.collectAsState()
+    var oversizedLoadPath by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(localOnly) { if (localOnly) attachWeb = false }
     var autoSendVoice by rememberSaveable { mutableStateOf(false) }
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val drawerScope = rememberCoroutineScope()
@@ -279,6 +285,8 @@ fun ChatScreen(
     val documentCloudReady = cloudChatReady(origin.isNotBlank(), hasCloudKey, documentCloudModel, keyOptional)
     val documentBlocked = documentMode == PreferredAiMode.CLOUD_OPENAI && PrivacyFirewall.isBlocked()
     val documentReady = if (documentMode == PreferredAiMode.LOCAL_GGUF) documentLocalReady else documentCloudReady && !documentBlocked
+
+    val imageSendAllowed = cloudConfigured && !localOnly && config.activeMode != PreferredAiMode.LOCAL_GGUF
 
     fun canSendText(text: String): Boolean = modelReady || (!attachWeb && (
         DelayedOpenRequest.looksLikeDelayedOpen(text) ||
@@ -852,13 +860,27 @@ fun ChatScreen(
                         )
                         FilterChip(
                             selected = attachWeb && !hasDocument,
-                            enabled = !hasDocument,
-                            onClick = { attachWeb = !attachWeb },
+                            enabled = !hasDocument && !localOnly,
+                            onClick = { if (!localOnly) attachWeb = !attachWeb },
                             label = { Text(stringResource(R.string.chat_web)) }
                         )
                         AssistChip(
                             onClick = { voiceSession.onToggleLang() },
                             label = { Text("🌐 ${InAppSpeechController.shortLangBadge(voiceSession.langTag)}") }
+                        )
+                    }
+                    if (localOnly) {
+                        Text(
+                            tr("البحث عبر الإنترنت محجوب أثناء تفعيل الوضع المحلي فقط.", "Web search is blocked while Local-only mode is active."),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (selectedImage != null && !imageSendAllowed) {
+                        Text(
+                            tr("رفع الصور للتحليل يتطلب وضع السحابة أو الهجين مع إيقاف الوضع المحلي فقط.", "Vision upload requires Cloud/Hybrid mode with Local-only off."),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     if (hasDocument) {
@@ -1189,7 +1211,7 @@ fun ChatScreen(
                         } else {
                             FilledIconButton(
                                 enabled = if (hasDocument) selectedDocument != null && documentReady
-                                else if (selectedImage != null) cloudConfigured else {
+                                else if (selectedImage != null) imageSendAllowed else {
                                     val draft = listOf(inputDraft, voiceSession.partialText).joinToString(" ").trim()
                                     draft.isNotBlank() && canSendText(draft)
                                 },
@@ -1228,6 +1250,27 @@ fun ChatScreen(
                 }
             }
         }
+    }
+
+    oversizedLoadPath?.let { path ->
+        AlertDialog(
+            onDismissRequest = { oversizedLoadPath = null },
+            text = {
+                Text(tr("حجم النموذج يتجاوز الذاكرة المتاحة وقد يسبب إغلاق التطبيق. هل تريد التحميل رغم ذلك؟",
+                    "This model exceeds safe RAM headroom and may crash the app. Load anyway?"))
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    oversizedLoadPath = null
+                    vm.selectLocalModel(path)
+                    vm.loadSelectedLocalModel()
+                    showModelSheet = false
+                }) { Text(tr("تحميل", "Load")) }
+            },
+            dismissButton = {
+                TextButton(onClick = { oversizedLoadPath = null }) { Text(tr("إلغاء", "Cancel")) }
+            }
+        )
     }
 
     pendingWebRetry?.let { request ->
@@ -1509,8 +1552,12 @@ fun ChatScreen(
                                                 modelUnload != com.privagpt.mobile.features.engine.ModelUnloadState.WAITING) {
                                                 vm.setAiMode(PreferredAiMode.LOCAL_GGUF)
                                                 vm.selectLocalModel(model.pathOrUri)
-                                                vm.loadSelectedLocalModel()
-                                                showModelSheet = false
+                                                if (CuratedModelCatalog.evaluateFit(model.sizeMb, hardwareProfile) == ModelFit.WONT_FIT) {
+                                                    oversizedLoadPath = model.pathOrUri
+                                                } else {
+                                                    vm.loadSelectedLocalModel()
+                                                    showModelSheet = false
+                                                }
                                             }
                                     ) {
                                         Row(

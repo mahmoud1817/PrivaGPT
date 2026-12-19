@@ -11,6 +11,7 @@ enum class MagicActionKind {
     OPEN_MAPS,
     WEB_SEARCH,
     SAVE_TO_FILES,
+    OPEN_ENCRYPTED_VAULT,
     AI_WRITING,
     SMART_NOTES
 }
@@ -97,9 +98,9 @@ object MagicPortalEngine {
                 summaryBadge = "🔒 Sensitive Content Protected",
                 actions = listOf(
                     MagicAction(
-                        kind = MagicActionKind.SAVE_TO_FILES,
-                        title = "Save Locally (Offline Vault)",
-                        subtitle = "Index inside offline device storage only — external & cloud actions disabled",
+                        kind = MagicActionKind.OPEN_ENCRYPTED_VAULT,
+                        title = "Open Encrypted Hardware Vault (AES-256)",
+                        subtitle = "Secrets are never indexed in plaintext — external & cloud actions disabled",
                         payload = trimmed
                     )
                 )
