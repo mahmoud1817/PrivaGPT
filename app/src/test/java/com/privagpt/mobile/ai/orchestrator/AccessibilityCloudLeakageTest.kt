@@ -95,4 +95,57 @@ class AccessibilityCloudLeakageTest {
             )
         )
     }
+
+    @Test
+    fun tapTextFailsClosedWhenAnyRootHasNullBlankOrUnknownPackageName() {
+        assertTrue(
+            "Null root packageName must be blocked fail-closed before tree search",
+            PrivaAccessibilityService.isTapTextBlockedPackage(
+                rootPackages = listOf(null),
+                customBlocked = emptySet()
+            )
+        )
+        assertTrue(
+            "Empty root packageName must be blocked fail-closed before tree search",
+            PrivaAccessibilityService.isTapTextBlockedPackage(
+                rootPackages = listOf(""),
+                customBlocked = emptySet()
+            )
+        )
+        assertTrue(
+            "Whitespace root packageName must be blocked fail-closed before tree search",
+            PrivaAccessibilityService.isTapTextBlockedPackage(
+                rootPackages = listOf("   "),
+                customBlocked = emptySet()
+            )
+        )
+        assertTrue(
+            "Unknown root packageName must be blocked fail-closed before tree search",
+            PrivaAccessibilityService.isTapTextBlockedPackage(
+                rootPackages = listOf("unknown"),
+                customBlocked = emptySet()
+            )
+        )
+        assertTrue(
+            "Mixed roots containing a null packageName must fail-closed",
+            PrivaAccessibilityService.isTapTextBlockedPackage(
+                rootPackages = listOf("com.example.calculator", null),
+                customBlocked = emptySet()
+            )
+        )
+        assertTrue(
+            "Mixed roots containing a blank packageName must fail-closed",
+            PrivaAccessibilityService.isTapTextBlockedPackage(
+                rootPackages = listOf("com.example.calculator", ""),
+                customBlocked = emptySet()
+            )
+        )
+        assertTrue(
+            "Empty root package list must fail-closed",
+            PrivaAccessibilityService.isTapTextBlockedPackage(
+                rootPackages = emptyList(),
+                customBlocked = emptySet()
+            )
+        )
+    }
 }

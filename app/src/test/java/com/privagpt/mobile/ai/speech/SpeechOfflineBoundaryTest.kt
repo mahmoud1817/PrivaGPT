@@ -184,4 +184,42 @@ class SpeechOfflineBoundaryTest {
             wav.delete()
         }
     }
+
+    @Test
+    fun selectedLocalWhisperDisappearingBeforeExecutionNeverFallsBackToCloud() = runBlocking {
+        val tempWhisper = File.createTempFile("whisper-race-", ".bin")
+        try {
+            tempWhisper.writeBytes(byteArrayOf(0x01, 0x02, 0x03, 0x04))
+            assertTrue("Whisper file exists when selected", tempWhisper.isFile)
+
+            val cloudCalls = AtomicInteger(0)
+            var thrown: Throwable? = null
+            try {
+                SpeechToTextEngine.transcribeRouted(
+                    selectedWhisperPath = tempWhisper.absolutePath,
+                    activeAiMode = PreferredAiMode.CLOUD_OPENAI,
+                    firewallBlocked = false,
+                    apiKey = "sk-saved-secret-key",
+                    runLocal = { modelPath ->
+                        // Simulate TOCTOU disappearance right before local open/execution.
+                        tempWhisper.delete()
+                        if (!File(modelPath).isFile) {
+                            throw IllegalStateException("Selected local Whisper model is missing on disk.")
+                        }
+                        "unexpected"
+                    },
+                    runCloud = {
+                        cloudCalls.incrementAndGet()
+                        "should never upload"
+                    }
+                )
+            } catch (t: Throwable) {
+                thrown = t
+            }
+            assertTrue("Disappearing local Whisper must fail inside local path", thrown is IllegalStateException)
+            assertEquals("Disappearing local Whisper must never reclassify request as cloud", 0, cloudCalls.get())
+        } finally {
+            tempWhisper.delete()
+        }
+    }
 }

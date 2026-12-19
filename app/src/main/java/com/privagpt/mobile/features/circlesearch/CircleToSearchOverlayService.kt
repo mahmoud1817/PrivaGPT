@@ -148,6 +148,17 @@ internal data class CircleVisionPlan(
     val expectedCloudModel: String? = null
 )
 
+internal fun normalizeCircleVisionBaseUrl(rawUrl: String): String {
+    val origin = com.privagpt.mobile.core.security.EndpointOriginPolicy.normalizeOrigin(rawUrl)
+    if (origin.isBlank()) return ""
+    val trimmed = rawUrl.trim()
+    val withScheme = if (trimmed.contains("://")) trimmed else "https://$trimmed"
+    val uri = runCatching { java.net.URI(withScheme) }.getOrNull() ?: return ""
+    val path = uri.rawPath?.trimEnd('/').orEmpty()
+    val query = uri.rawQuery?.takeIf { it.isNotBlank() }?.let { "?$it" }.orEmpty()
+    return "$origin$path$query"
+}
+
 internal fun isCircleVisionApprovalValid(
     approval: PendingVisionApproval?,
     currentSelectionId: Long,
@@ -156,10 +167,13 @@ internal fun isCircleVisionApprovalValid(
 ): Boolean {
     if (approval == null) return false
     if (approval.selectionId != currentSelectionId) return false
-    val approvedOrigin = com.privagpt.mobile.core.security.EndpointOriginPolicy.normalizeOrigin(approval.cloudBaseUrl)
-    val currentOrigin = com.privagpt.mobile.core.security.EndpointOriginPolicy.normalizeOrigin(cloudBaseUrl)
-    if (approvedOrigin.isBlank() || approvedOrigin != currentOrigin) return false
-    return approval.visionModel.trim() == visionModel.trim()
+    val approvedBaseUrl = normalizeCircleVisionBaseUrl(approval.cloudBaseUrl)
+    val currentBaseUrl = normalizeCircleVisionBaseUrl(cloudBaseUrl)
+    if (approvedBaseUrl.isBlank() || approvedBaseUrl != currentBaseUrl) return false
+    val approvedModel = approval.visionModel.trim()
+    val currentModel = visionModel.trim()
+    if (approvedModel.isBlank() || currentModel.isBlank()) return false
+    return approvedModel == currentModel
 }
 
 internal fun evaluateCircleVisionPrivacyGate(

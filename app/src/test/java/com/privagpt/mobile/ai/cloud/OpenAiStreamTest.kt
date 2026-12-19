@@ -143,10 +143,10 @@ class OpenAiStreamTest {
         assertTrue(requestCount.get() >= 1)
         assertTrue(seenModels.isNotEmpty())
         assertTrue(
-            "Model must never silently switch to GEMINI_FALLBACK_MODEL",
+            "Model must never silently switch to gemini-flash-lite-latest",
             seenModels.all { it == "custom-pinned-model" }
         )
-        assertFalse(seenModels.any { it == OpenAiCompatibleClient.GEMINI_FALLBACK_MODEL })
+        assertFalse(seenModels.any { it == "gemini-flash-lite-latest" })
     }
 
     @Test fun oversizedImageRejectedBeforeReadBytesOom() {
@@ -221,13 +221,59 @@ class OpenAiStreamTest {
             assertTrue(seenUrls.single().endsWith("/audio/transcriptions"))
             assertFalse(seenUrls.any { it.contains("/chat/completions") })
 
-            // 3. resolveFastRealtimeAudioModel must not silently inject GEMINI_FALLBACK_MODEL
+            // 3. resolveFastRealtimeAudioModel must not silently inject gemini-flash-lite-latest
             assertEquals(
                 "",
                 OpenAiCompatibleClient.resolveFastRealtimeAudioModel("https://generativelanguage.googleapis.com/v1beta/openai", "")
             )
         } finally {
             oversizedWav.delete()
+            smallWav.delete()
+        }
+    }
+
+    @Test fun transcribeAndTranslateAudioRejectsBlankModelWithoutGeminiFallbackOrNetworkCall() = runBlocking {
+        val smallWav = File.createTempFile("privagpt_audio_blank_model_", ".wav")
+        try {
+            smallWav.writeBytes(byteArrayOf(0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00))
+            val networkCalls = AtomicInteger(0)
+            val client = OpenAiCompatibleClient(
+                OkHttpClient.Builder()
+                    .addInterceptor { chain ->
+                        networkCalls.incrementAndGet()
+                        okhttp3.Response.Builder()
+                            .request(chain.request())
+                            .protocol(okhttp3.Protocol.HTTP_1_1)
+                            .code(200)
+                            .message("OK")
+                            .body("""{"choices":[{"message":{"content":"{\"t\":\"hi\",\"tr\":\"مرحبا\"}"}}]}""".toByteArray().let {
+                                okhttp3.ResponseBody.create(null, it)
+                            })
+                            .build()
+                    }
+                    .build()
+            )
+
+            val googleBlank = client.transcribeAndTranslateAudio(
+                baseUrl = "https://generativelanguage.googleapis.com/v1beta/openai",
+                apiKey = "AIza-test-key",
+                wavFile = smallWav,
+                targetLanguage = "Arabic",
+                model = ""
+            )
+            assertTrue("Blank model on Gemini endpoint must fail explicitly", googleBlank.isFailure)
+            assertEquals("Blank model must fail before any network request", 0, networkCalls.get())
+
+            val openAiBlank = client.transcribeAndTranslateAudio(
+                baseUrl = "https://api.openai.com/v1",
+                apiKey = "sk-test",
+                wavFile = smallWav,
+                targetLanguage = "Arabic",
+                model = "   "
+            )
+            assertTrue("Blank model on OpenAI endpoint must fail explicitly", openAiBlank.isFailure)
+            assertEquals("Blank model must not fall through to /audio/transcriptions", 0, networkCalls.get())
+        } finally {
             smallWav.delete()
         }
     }

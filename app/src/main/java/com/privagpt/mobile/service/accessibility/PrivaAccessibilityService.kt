@@ -192,14 +192,16 @@ class PrivaAccessibilityService : AccessibilityService() {
                 .sortedByDescending { it.layer }
             if (appWindows.isEmpty()) return null
             appWindows.map { it.root ?: return null }.filter { !excludeOwnApp || it.packageName?.toString() != packageName }
-        } else getCandidateRoots(excludeOwnApp = excludeOwnApp)
+        } else getCandidateRoots(excludeOwnApp = excludeOwnApp, includeUnknownActiveRoot = true)
         val primaryRoot = roots.firstOrNull() ?: return null
         val pkg = primaryRoot.packageName?.toString()?.takeIf { it.isNotBlank() } ?: "unknown"
         // Blocking applies to every window before reading any titles or nodes, independent
         // of whether optional text redaction is enabled.
         if (roots.any {
-                val candidate = it.packageName?.toString().orEmpty()
-                candidate.isBlank() || PrivacyRedactor.isSensitivePackage(candidate, customBlockedPackages)
+                val candidate = it.packageName?.toString()?.trim().orEmpty()
+                candidate.isBlank() ||
+                    candidate.equals("unknown", ignoreCase = true) ||
+                    PrivacyRedactor.isSensitivePackage(candidate, customBlockedPackages)
             }
         ) {
             return ScreenSnapshot(
@@ -256,7 +258,7 @@ class PrivaAccessibilityService : AccessibilityService() {
         if (roots.isEmpty()) return false to "No active UI window found"
 
         val customBlocked = currentCustomBlockedPackages()
-        val rootPackages = roots.mapNotNull { it.packageName?.toString()?.takeIf { pkg -> pkg.isNotBlank() } }
+        val rootPackages = roots.map { it.packageName?.toString() }
         if (isTapTextBlockedPackage(rootPackages, customBlocked)) {
             return false to formatTapTextResult(found = false, success = false, viaGesture = false, blocked = true)
         }
@@ -295,6 +297,11 @@ class PrivaAccessibilityService : AccessibilityService() {
     ): Pair<Boolean, String> {
         val roots = getCandidateRoots(excludeOwnApp = excludeOwnApp)
         if (roots.isEmpty()) return false to "No active window"
+
+        val customBlocked = currentCustomBlockedPackages()
+        if (isTapTextBlockedPackage(roots.map { it.packageName?.toString() }, customBlocked)) {
+            return false to formatTapTextResult(found = false, success = false, viaGesture = false, blocked = true)
+        }
 
         for (idSuffix in resourceIdSuffixes) {
             for (root in roots) {
@@ -621,7 +628,10 @@ class PrivaAccessibilityService : AccessibilityService() {
         return success.get()
     }
 
-    private fun getCandidateRoots(excludeOwnApp: Boolean): List<AccessibilityNodeInfo> {
+    private fun getCandidateRoots(
+        excludeOwnApp: Boolean,
+        includeUnknownActiveRoot: Boolean = false
+    ): List<AccessibilityNodeInfo> {
         val ownPkg = packageName
         val windowRoots = windows.orEmpty()
             .filter { win ->
@@ -631,8 +641,10 @@ class PrivaAccessibilityService : AccessibilityService() {
             .sortedByDescending { it.layer }
             .mapNotNull { it.root }
             .filter { root ->
-                val pkg = root.packageName?.toString().orEmpty()
-                pkg.isNotBlank() && pkg != "com.android.systemui"
+                val pkg = root.packageName?.toString()?.trim().orEmpty()
+                pkg.isNotBlank() &&
+                    !pkg.equals("unknown", ignoreCase = true) &&
+                    pkg != "com.android.systemui"
             }
 
         val filtered = if (excludeOwnApp) {
@@ -644,7 +656,11 @@ class PrivaAccessibilityService : AccessibilityService() {
         if (filtered.isNotEmpty()) return filtered
 
         val activeRoot = rootInActiveWindow ?: return emptyList()
-        if (excludeOwnApp && activeRoot.packageName?.toString() == ownPkg) {
+        val activePkg = activeRoot.packageName?.toString()?.trim().orEmpty()
+        if (!includeUnknownActiveRoot && (activePkg.isBlank() || activePkg.equals("unknown", ignoreCase = true))) {
+            return emptyList()
+        }
+        if (excludeOwnApp && activePkg == ownPkg) {
             return emptyList()
         }
         return listOf(activeRoot)
@@ -850,10 +866,13 @@ class PrivaAccessibilityService : AccessibilityService() {
         val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
 
         internal fun isTapTextBlockedPackage(
-            rootPackages: List<String>,
+            rootPackages: List<String?>,
             customBlocked: Set<String>
-        ): Boolean = rootPackages.any { pkg ->
-            pkg.isNotBlank() && PrivacyRedactor.isSensitivePackage(pkg, customBlocked)
+        ): Boolean = rootPackages.isEmpty() || rootPackages.any { pkg ->
+            val clean = pkg?.trim().orEmpty()
+            clean.isBlank() ||
+                clean.equals("unknown", ignoreCase = true) ||
+                PrivacyRedactor.isSensitivePackage(clean, customBlocked)
         }
 
         internal fun formatTapTextResult(

@@ -69,26 +69,23 @@ class SpeechToTextEngine(
 
     suspend fun transcribe(wav: File, languageCode: String? = null): String = mutex.withLock {
         withContext(Dispatchers.IO) {
-            val configured = configuredWhisperPath()
-            if (configured != null && !File(configured).isFile) {
-                throw IllegalStateException("Selected local Whisper model is missing on disk.")
-            }
-            val local = configured?.takeIf { File(it).isFile }
-            val raw = try {
-                when {
-                    local != null -> {
-                        ensureWhisperLoaded(local)
-                        if (loadedWhisperPath != null) {
-                            WhisperBridge.transcribeWav(wav.absolutePath, languageCode, null)
-                        } else {
-                            ""
-                        }
+            transcribeRouted(
+                selectedWhisperPath = configuredWhisperPath(),
+                activeAiMode = keyStore.activeAiMode,
+                firewallBlocked = PrivacyFirewall.isBlocked(),
+                apiKey = keyStore.apiKey,
+                runLocal = { modelPath ->
+                    if (!File(modelPath).isFile) {
+                        throw IllegalStateException("Selected local Whisper model is missing on disk.")
                     }
-                    canUseCloudSpeech(
-                        activeAiMode = keyStore.activeAiMode,
-                        firewallBlocked = PrivacyFirewall.isBlocked(),
-                        apiKey = keyStore.apiKey
-                    ) -> cloudClient.transcribeWavAudio(
+                    ensureWhisperLoaded(modelPath)
+                    if (loadedWhisperPath != modelPath) {
+                        throw IllegalStateException("Could not load selected local Whisper model.")
+                    }
+                    WhisperBridge.transcribeWav(wav.absolutePath, languageCode, null)
+                },
+                runCloud = {
+                    cloudClient.transcribeWavAudio(
                         baseUrl = keyStore.apiBaseUrl,
                         apiKey = keyStore.apiKey,
                         wavFile = wav,
@@ -99,14 +96,8 @@ class SpeechToTextEngine(
                             ""
                         }
                     ).getOrDefault("")
-                    else -> ""
                 }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (_: Throwable) {
-                ""
-            }
-            TranscriptCleaner.clean(raw)
+            )
         }
     }
 
@@ -131,6 +122,41 @@ class SpeechToTextEngine(
             apiKey: String
         ): Boolean = activeAiMode != PreferredAiMode.LOCAL_GGUF && !firewallBlocked && apiKey.isNotBlank()
 
+        internal suspend fun transcribeRouted(
+            selectedWhisperPath: String?,
+            activeAiMode: PreferredAiMode,
+            firewallBlocked: Boolean,
+            apiKey: String,
+            runLocal: suspend (modelPath: String) -> String,
+            runCloud: suspend () -> String
+        ): String {
+            val configured = selectedWhisperPath?.trim()?.takeIf { it.isNotBlank() }
+            if (configured != null) {
+                val raw = try {
+                    runLocal(configured)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: IllegalStateException) {
+                    throw e
+                } catch (t: Throwable) {
+                    throw IllegalStateException(
+                        "Local Whisper transcription failed: ${t.message ?: t::class.java.simpleName}",
+                        t
+                    )
+                }
+                return TranscriptCleaner.clean(raw)
+            }
+            if (!canUseCloudSpeech(activeAiMode, firewallBlocked, apiKey)) return ""
+            val raw = try {
+                runCloud()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                ""
+            }
+            return TranscriptCleaner.clean(raw)
+        }
+
         internal suspend fun transcribeCloudIfAllowed(
             wav: File,
             languageCode: String?,
@@ -140,25 +166,25 @@ class SpeechToTextEngine(
             apiKey: String,
             cloudClient: OpenAiCompatibleClient,
             selectedWhisperPath: String = ""
-        ): String {
-            val configured = selectedWhisperPath.trim()
-            if (configured.isNotBlank() && !File(configured).isFile) {
-                throw IllegalStateException("Selected local Whisper model is missing on disk.")
-            }
-            if (!canUseCloudSpeech(activeAiMode, firewallBlocked, apiKey)) return ""
-            val raw = try {
+        ): String = transcribeRouted(
+            selectedWhisperPath = selectedWhisperPath,
+            activeAiMode = activeAiMode,
+            firewallBlocked = firewallBlocked,
+            apiKey = apiKey,
+            runLocal = { modelPath ->
+                if (!File(modelPath).isFile) {
+                    throw IllegalStateException("Selected local Whisper model is missing on disk.")
+                }
+                throw IllegalStateException("Selected local Whisper model must execute locally without cloud fallback.")
+            },
+            runCloud = {
                 cloudClient.transcribeWavAudio(
                     baseUrl = apiBaseUrl,
                     apiKey = apiKey,
                     wavFile = wav,
                     languageHint = languageCode
                 ).getOrDefault("")
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (_: Throwable) {
-                ""
             }
-            return TranscriptCleaner.clean(raw)
-        }
+        )
     }
 }

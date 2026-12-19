@@ -479,12 +479,18 @@ class OpenAiCompatibleClient internal constructor(private val client: OkHttpClie
         apiKey: String,
         wavFile: File,
         targetLanguage: String,
-        model: String = GEMINI_FALLBACK_MODEL
+        model: String
     ): Result<Pair<String, String>> = withContext(Dispatchers.IO) {
         runCatching {
+            require(model.isNotBlank()) {
+                "No explicit cloud audio model configured."
+            }
             val (cleanBase, cleanKey) = resolveEffectiveEndpoint(baseUrl, apiKey)
             EndpointOriginPolicy.validateRequestTransport(cleanBase)?.let { error(it) }
             val effectiveModel = resolveFastRealtimeAudioModel(cleanBase, model)
+            require(effectiveModel.isNotBlank()) {
+                "No explicit cloud audio model configured."
+            }
             if (!supportsChatInputAudio(cleanBase, effectiveModel)) {
                 val transcript = transcribeWavAudio(cleanBase, cleanKey, wavFile, model = effectiveModel).getOrThrow()
                 return@runCatching transcript to ""
@@ -686,7 +692,6 @@ class OpenAiCompatibleClient internal constructor(private val client: OkHttpClie
     }
 
     companion object {
-        const val GEMINI_FALLBACK_MODEL = "gemini-flash-lite-latest"
         const val MAX_IMAGE_UPLOAD_BYTES = 8L * 1024L * 1024L
         const val MAX_AUDIO_UPLOAD_BYTES = 12L * 1024L * 1024L
         private const val MAX_RETRIES = 2
