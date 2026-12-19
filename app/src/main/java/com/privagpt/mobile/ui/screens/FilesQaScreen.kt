@@ -183,7 +183,10 @@ fun FilesQaScreen(
             Text(
                 text = stringResource(R.string.files_header),
                 style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = tr(

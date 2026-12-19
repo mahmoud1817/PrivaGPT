@@ -1,5 +1,6 @@
 package com.privagpt.mobile.features.keyboardtranslate
 
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.res.ColorStateList
 import android.content.res.Configuration
@@ -24,6 +25,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.view.inputmethod.InputMethodSubtype
@@ -70,6 +72,9 @@ class TranslationKeyboardService : InputMethodService() {
     private var shift = Shift.OFF
     private var shiftPressedAt = 0L
     private var inDraft = false
+    private var seededBeforeCursorChars = 0
+    private val letterButtons = mutableListOf<Button>()
+    private var shiftKeyButton: Button? = null
     private var translationSource: KeyboardTranslationLanguages.Option? = null
     private var translationTarget = KeyboardTranslationLanguages.target(null, -1, preferArabic = true)
     private var translationJob: Job? = null
@@ -95,6 +100,7 @@ class TranslationKeyboardService : InputMethodService() {
     private lateinit var tools: LinearLayout
     private lateinit var targetButton: Button
     private lateinit var translateButton: Button
+    private lateinit var pasteButton: Button
     private lateinit var insertButton: Button
     private lateinit var clearButton: Button
     private lateinit var draftText: TextView
@@ -202,6 +208,7 @@ class TranslationKeyboardService : InputMethodService() {
     }
     private fun leaveDraft() {
         inDraft = false
+        seededBeforeCursorChars = 0
         draft.editorChanged(false)
         cancelPending()
         notice = ""
@@ -217,11 +224,66 @@ class TranslationKeyboardService : InputMethodService() {
             leaveDraft()
         } else if (editorActive && policy.translate) {
             inDraft = true
+            seededBeforeCursorChars = 0
             draft.editorChanged(true)
-            notice = ""
+            seedDraftFromCurrentEditor()
+            notice = if (draft.text.isNotBlank()) {
+                tr("تم استيراد النص المكتوب للترجمة مباشرةً.", "Imported existing field text for instant translation.")
+            } else ""
             render()
         }
         rebuildKeys()
+    }
+
+    private fun seedDraftFromCurrentEditor() {
+        val connection = currentInputConnection ?: return
+        val selectedText = runCatching { connection.getSelectedText(0)?.toString() }.getOrNull().orEmpty()
+        if (selectedText.isNotBlank()) {
+            seededBeforeCursorChars = 0
+            draft.set(selectedText)
+            return
+        }
+        val extracted = runCatching {
+            connection.getExtractedText(ExtractedTextRequest(), 0)?.text?.toString()
+        }.getOrNull()
+        if (!extracted.isNullOrBlank()) {
+            val limited = extracted.take(1_500)
+            // When full text is extracted and no range is selected, remember characters before cursor so Insert replaces cleanly.
+            val before = runCatching { connection.getTextBeforeCursor(1_500, 0)?.toString() }.getOrNull().orEmpty()
+            if (before == extracted && before.length <= 1_500) {
+                seededBeforeCursorChars = before.length
+                draft.set(before)
+                return
+            }
+        }
+        val beforeCursor = runCatching { connection.getTextBeforeCursor(1_500, 0)?.toString() }.getOrNull().orEmpty()
+        if (beforeCursor.isNotBlank()) {
+            seededBeforeCursorChars = beforeCursor.length
+            draft.set(beforeCursor)
+        }
+    }
+
+    private fun pasteFromClipboardIntoDraft() {
+        if (!inDraft || !policy.translate) return
+        val cm = getSystemService(ClipboardManager::class.java)
+        val clipText = runCatching {
+            cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
+        }.getOrNull().orEmpty().trim()
+        if (clipText.isBlank()) {
+            notice = tr("الحافظة فارغة حاليًا.", "Clipboard is empty.")
+            render()
+            return
+        }
+        editDraft {
+            if (draft.text.isBlank()) {
+                seededBeforeCursorChars = 0
+                draft.set(clipText)
+            } else {
+                draft.append(if (draft.text.endsWith(" ")) clipText else " $clipText")
+            }
+        }
+        notice = tr("تم لصق النص في خانة الترجمة.", "Pasted clipboard text into translation.")
+        render()
     }
 
     override fun onCreateInputView(): View {
@@ -255,7 +317,12 @@ class TranslationKeyboardService : InputMethodService() {
             tools.addView(languages)
             sourceButton = key(languages, "", 1f, true, dp(40), ::chooseSource)
             targetButton = key(languages, "", 1f, true, dp(40), ::chooseTarget)
-            draftText = paragraph(15f, if (wide) 1 else 2)
+            draftText = paragraph(15f, if (wide) 1 else 2).apply {
+                setOnLongClickListener {
+                    pasteFromClipboardIntoDraft()
+                    true
+                }
+            }
             tools.addView(draftText)
             previewText = paragraph(15f, Int.MAX_VALUE).apply { ellipsize = null }
             previewScroll = ScrollView(this@TranslationKeyboardService).apply {
@@ -267,9 +334,13 @@ class TranslationKeyboardService : InputMethodService() {
             tools.addView(status)
             val actions = row()
             tools.addView(actions)
-            translateButton = key(actions, tr("ترجم", "Translate"), 1.15f, true, dp(40), ::translate)
-            insertButton = key(actions, tr("إدراج الترجمة", "Insert translation"), 1.4f, true, dp(40), ::insert)
-            clearButton = key(actions, tr("مسح", "Clear"), 0.7f, true, dp(40)) { editDraft { draft.clear() } }
+            pasteButton = key(actions, tr("📋 لصق", "📋 Paste"), 0.85f, true, dp(40), ::pasteFromClipboardIntoDraft)
+            translateButton = key(actions, tr("ترجم", "Translate"), 1.05f, true, dp(40), ::translate)
+            insertButton = key(actions, tr("إدراج الترجمة", "Insert translation"), 1.35f, true, dp(40), ::insert)
+            clearButton = key(actions, tr("مسح", "Clear"), 0.68f, true, dp(40)) {
+                seededBeforeCursorChars = 0
+                editDraft { draft.clear() }
+            }
             keys = LinearLayout(this@TranslationKeyboardService).apply { orientation = LinearLayout.VERTICAL }
             addView(keys)
             installNavigationClearance(this)
@@ -347,7 +418,7 @@ class TranslationKeyboardService : InputMethodService() {
 
     private fun key(
         row: LinearLayout, caption: String, weight: Float = 1f, accent: Boolean = false,
-        height: Int = dp(keyHeight), onClick: () -> Unit
+        height: Int = dp(keyHeight), instantDown: Boolean = false, onClick: () -> Unit
     ): Button = Button(this).apply {
         text = caption
         isAllCaps = false
@@ -367,6 +438,28 @@ class TranslationKeyboardService : InputMethodService() {
             setColor(if (accent) c("#BCD9F2", "#253D56") else c("#FFFFFF", "#24313F"))
         }
         background = RippleDrawable(ColorStateList.valueOf(c("#30336DB5", "#3977C4FF")), surface, null)
+        if (instantDown) {
+            // Fast Gboard-like key commit on ACTION_DOWN for zero-lag two-thumb typing
+            var downCommitted = false
+            setOnTouchListener { v, ev ->
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        v.isPressed = true
+                        downCommitted = true
+                        v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                        onClick()
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        v.isPressed = false
+                        if (downCommitted) {
+                            downCommitted = false
+                            return@setOnTouchListener true
+                        }
+                    }
+                }
+                false
+            }
+        }
         setOnClickListener {
             performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             onClick()
@@ -374,6 +467,16 @@ class TranslationKeyboardService : InputMethodService() {
         row.addView(this, LinearLayout.LayoutParams(0, height, weight).apply {
             setMargins(dp(2), dp(2), dp(2), dp(2))
         })
+    }
+
+    private fun cyclePrimaryLanguage() {
+        if (!editorActive) return
+        val next = when (language) {
+            KeyboardLanguage.AR -> KeyboardLanguage.EN
+            KeyboardLanguage.EN -> KeyboardLanguage.AR
+            else -> if (arabicUi) KeyboardLanguage.AR else KeyboardLanguage.EN
+        }
+        selectTypingLanguage(next)
     }
 
     private fun systemPicker() {
@@ -418,11 +521,33 @@ class TranslationKeyboardService : InputMethodService() {
             else -> Shift.ONCE
         }
         shiftPressedAt = now
-        rebuildKeys()
+        if (!updateLettersCaseInPlace()) {
+            rebuildKeys()
+        }
     }
+
+    /** Fast zero-allocation in-place shift update so typing capital letters never tears down 35 Views. */
+    private fun updateLettersCaseInPlace(): Boolean {
+        if (page != KeyboardPage.LETTERS || letterButtons.isEmpty()) return false
+        val rows = KeyboardLayouts.rows(language, page, shift)
+        val flat = rows.flatten()
+        if (flat.size != letterButtons.size) return false
+        flat.forEachIndexed { idx, lit ->
+            letterButtons[idx].text = lit
+        }
+        shiftKeyButton?.text = if (language == KeyboardLanguage.AR) {
+            if (shift == Shift.OFF) "⇧" else "⬆"
+        } else {
+            if (shift == Shift.OFF) "⇧" else if (shift == Shift.ONCE) "⬆" else "⇪"
+        }
+        return true
+    }
+
     private fun rebuildKeys() {
         if (!::keys.isInitialized) return
         stopRepeating()
+        letterButtons.clear()
+        shiftKeyButton = null
         keys.removeAllViews()
         val keypad = policy.layout in setOf(EditorLayout.NUMERIC, EditorLayout.PHONE, EditorLayout.DATETIME)
         val arabicLetters = !keypad && language == KeyboardLanguage.AR && page == KeyboardPage.LETTERS
@@ -430,15 +555,29 @@ class TranslationKeyboardService : InputMethodService() {
         for ((index, buttons) in rows.withIndex()) {
             val r = row()
             if (!keypad && !arabicLetters && page == KeyboardPage.LETTERS && index == rows.lastIndex) {
-                key(r, if (shift == Shift.OFF) "⇧" else if (shift == Shift.ONCE) "⬆" else "⇪", 1.22f, true, onClick = ::changeShift)
-                    .contentDescription = tr("تبديل الحروف والأشكال", "Shift or alternative letters")
+                shiftKeyButton = key(r, if (shift == Shift.OFF) "⇧" else if (shift == Shift.ONCE) "⬆" else "⇪", 1.22f, true, onClick = ::changeShift).also {
+                    it.contentDescription = tr("تبديل الحروف والأشكال", "Shift or alternative letters")
+                }
             }
-            buttons.forEach { literal ->
-                val button = key(r, literal) { type(literal) }
+            buttons.forEach { _ ->
+                val initialIndex = letterButtons.size
+                val initialLit = buttons[letterButtons.size - rows.take(index).sumOf { it.size }]
                 val alternatives = if (!keypad && page == KeyboardPage.LETTERS)
-                    KeyboardLayouts.alternatives(language, literal, shift) else emptyList()
+                    KeyboardLayouts.alternatives(language, initialLit, shift) else emptyList()
+                val button = key(
+                    row = r,
+                    caption = initialLit,
+                    instantDown = alternatives.isEmpty()
+                ) {
+                    val currentLit = letterButtons.getOrNull(initialIndex)?.text?.toString() ?: initialLit
+                    type(currentLit)
+                }
+                letterButtons.add(button)
                 if (alternatives.isNotEmpty()) button.setOnLongClickListener {
-                    openMenu(button, alternatives.map { it to false }) { index -> type(alternatives[index]) }
+                    val curAlternates = KeyboardLayouts.alternatives(language, button.text.toString(), shift)
+                    if (curAlternates.isNotEmpty()) {
+                        openMenu(button, curAlternates.map { it to false }) { altIdx -> type(curAlternates[altIdx]) }
+                    }
                     true
                 }
             }
@@ -451,15 +590,21 @@ class TranslationKeyboardService : InputMethodService() {
             key(nav, enterLabel(), 1.25f, true, onClick = ::enter)
         } else {
             if (arabicLetters) {
-                key(nav, if (shift == Shift.OFF) "⇧" else "⬆", 0.72f, true, onClick = ::changeShift)
-                    .contentDescription = tr("حروف عربية إضافية وتشكيل", "Arabic alternatives and diacritics")
+                shiftKeyButton = key(nav, if (shift == Shift.OFF) "⇧" else "⬆", 0.72f, true, onClick = ::changeShift).also {
+                    it.contentDescription = tr("حروف عربية إضافية وتشكيل", "Arabic alternatives and diacritics")
+                }
             }
-            key(nav, if (page == KeyboardPage.LETTERS) "123" else "ABC", 0.86f, true) {
+            key(nav, if (page == KeyboardPage.LETTERS) "123" else "ABC", 0.82f, true) {
                 page = if (page == KeyboardPage.LETTERS) KeyboardPage.SYMBOLS else KeyboardPage.LETTERS
                 rebuildKeys()
             }
+            // Dedicated 1-tap Globe language toggle right next to spacebar (like Gboard!)
+            key(nav, "🌐", 0.78f, true, onClick = ::cyclePrimaryLanguage).apply {
+                contentDescription = tr("تبديل اللغة بسرعة (اضغط مطولًا لقائمة اللغات)", "Switch language (hold for all languages)")
+                setOnLongClickListener { chooseTypingLanguage(); true }
+            }
             if (page == KeyboardPage.SYMBOLS || page == KeyboardPage.MORE) {
-                key(nav, if (page == KeyboardPage.SYMBOLS) "#+=" else "123", 0.9f, true) {
+                key(nav, if (page == KeyboardPage.SYMBOLS) "#+=" else "123", 0.82f, true) {
                     page = if (page == KeyboardPage.SYMBOLS) KeyboardPage.MORE else KeyboardPage.SYMBOLS
                     rebuildKeys()
                 }.apply {
@@ -470,19 +615,45 @@ class TranslationKeyboardService : InputMethodService() {
                     }
                 }
             } else if (policy.translate && !arabicLetters) {
-                key(nav, if (page == KeyboardPage.EMOJI) "ABC" else "☺", 0.78f, true) {
+                key(nav, if (page == KeyboardPage.EMOJI) "ABC" else "☺", 0.72f, true) {
                     page = if (page == KeyboardPage.EMOJI) KeyboardPage.LETTERS else KeyboardPage.EMOJI
                     rebuildKeys()
                 }.contentDescription = tr("رموز تعبيرية", "Emoji")
             }
-            key(nav, if (arabicUi) "مسافة" else "Space", 2.6f) { type(" ") }.apply {
-                contentDescription = tr("مسافة؛ اضغط مطولًا لتغيير لغة الكتابة", "Space; hold to choose typing language")
+            val spaceLabel = "${language.label} ⇄"
+            key(nav, spaceLabel, 2.35f) { type(" ") }.apply {
+                contentDescription = tr("مسافة؛ اسحب يمينًا أو يسارًا لتغيير اللغة", "Space; swipe left/right to switch language")
+                var startX = 0f
+                var swiped = false
+                setOnTouchListener { v, ev ->
+                    when (ev.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            startX = ev.x
+                            swiped = false
+                        }
+                        MotionEvent.ACTION_MOVE -> {
+                            if (!swiped && kotlin.math.abs(ev.x - startX) > dp(42)) {
+                                swiped = true
+                                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                cyclePrimaryLanguage()
+                                return@setOnTouchListener true
+                            }
+                        }
+                        MotionEvent.ACTION_UP -> {
+                            if (swiped) {
+                                v.isPressed = false
+                                return@setOnTouchListener true
+                            }
+                        }
+                    }
+                    false
+                }
                 setOnLongClickListener { chooseTypingLanguage(); true }
             }
             val special = policy.specialLiteral ?: if (language == KeyboardLanguage.AR) "،" else "."
-            key(nav, special, 0.74f) { type(special) }
+            key(nav, special, 0.72f, instantDown = true) { type(special) }
             if (arabicLetters) deleteKey(nav, 0.88f)
-            key(nav, enterLabel(), 1.17f, true, onClick = ::enter)
+            key(nav, enterLabel(), 1.12f, true, onClick = ::enter)
         }
         keys.addView(nav)
     }
@@ -535,7 +706,7 @@ class TranslationKeyboardService : InputMethodService() {
         }
         if (shift == Shift.ONCE && page == KeyboardPage.LETTERS && literal != " ") {
             shift = Shift.OFF
-            rebuildKeys()
+            if (!updateLettersCaseInPlace()) rebuildKeys()
         }
     }
     private fun backspace() {
@@ -624,17 +795,29 @@ class TranslationKeyboardService : InputMethodService() {
             render()
             return
         }
-        val modelKeys = (application as PrivaGptApplication).container.keyStore
-        if (modelKeys.localModelForRole(ModelRole.TRANSLATION).isBlank() && modelKeys.selectedLocalModelPath.isBlank()) {
-            notice = tr("اختر نموذج ترجمة محليًا في إعدادات بريفا.", "Choose a local translation model in PrivaGPT settings.")
+        val container = (application as PrivaGptApplication).container
+        val modelKeys = container.keyStore
+        val hasLocalModel = modelKeys.localModelForRole(ModelRole.TRANSLATION).isNotBlank() ||
+            modelKeys.selectedLocalModelPath.isNotBlank()
+        val canUseCloud = !com.privagpt.mobile.core.privacy.PrivacyFirewall.isBlocked() &&
+            modelKeys.activeAiMode != PreferredAiMode.LOCAL_GGUF &&
+            (modelKeys.apiKey.isNotBlank() || com.privagpt.mobile.ai.provider.ProviderErrorClassifier.isLocalOrLanUrl(modelKeys.apiBaseUrl)) &&
+            (modelKeys.cloudModelForRole(ModelRole.TRANSLATION, modelKeys.apiBaseUrl).isNotBlank() || modelKeys.apiModel.isNotBlank())
+        if (!hasLocalModel && !canUseCloud) {
+            notice = tr("اختر نموذج ترجمة محليًا أو اضبط المزوّد السحابي في إعدادات بريفا.", "Configure a local translation model or cloud provider in PrivaGPT settings.")
             render()
             return
         }
+        val effectiveMode = if (hasLocalModel) PreferredAiMode.LOCAL_GGUF else PreferredAiMode.CLOUD_OPENAI
         cancelPending()
-        notice = tr("جارٍ الترجمة على الجهاز…", "Translating on this device…")
+        notice = if (effectiveMode == PreferredAiMode.LOCAL_GGUF) {
+            tr("جارٍ الترجمة على الجهاز…", "Translating on this device…")
+        } else {
+            tr("جارٍ الترجمة عبر المزوّد المعتمد…", "Translating via configured provider…")
+        }
         val job = scope.launch(start = CoroutineStart.LAZY) {
             val output = try {
-                withTimeoutOrNull(75_000L) { translateLocal(snapshot.text, source, target) }.orEmpty()
+                withTimeoutOrNull(75_000L) { translateWithEngine(snapshot.text, source, target, effectiveMode) }.orEmpty()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -643,7 +826,7 @@ class TranslationKeyboardService : InputMethodService() {
             if (!inDraft || !draft.matches(snapshot) || currentInputConnection !== connection) return@launch
             translationJob = null
             if (output.isBlank()) {
-                notice = tr("تعذّرت الترجمة. تحقّق من النموذج المحلي واللغتين.", "Translation failed. Check the local model and both languages.")
+                notice = tr("تعذّرت الترجمة. تحقّق من النموذج واللغتين.", "Translation failed. Check the model and both languages.")
             } else {
                 preview = Preview(snapshot, connection, output)
                 notice = if (output == snapshot.text) {
@@ -658,12 +841,21 @@ class TranslationKeyboardService : InputMethodService() {
         job.start()
         render()
     }
-    private suspend fun translateLocal(
-        text: String, source: KeyboardTranslationLanguages.Option?, target: KeyboardTranslationLanguages.Option
+    private suspend fun translateWithEngine(
+        text: String,
+        source: KeyboardTranslationLanguages.Option?,
+        target: KeyboardTranslationLanguages.Option,
+        mode: PreferredAiMode
     ): String {
         val container = (application as PrivaGptApplication).container
         var result = ""
+        val tokenAccum = StringBuilder()
         var failed = false
+        val cloudUrl = container.keyStore.apiBaseUrl.takeIf { mode == PreferredAiMode.CLOUD_OPENAI }
+        val cloudModel = if (mode == PreferredAiMode.CLOUD_OPENAI) {
+            container.keyStore.cloudModelForRole(ModelRole.TRANSLATION, container.keyStore.apiBaseUrl)
+                .ifBlank { container.keyStore.apiModel }
+        } else null
         container.orchestrator.runPrompt(
             userPrompt = buildString {
                 append(source?.let { "Translate from ${it.promptName} into ${target.promptName}." }
@@ -675,12 +867,19 @@ class TranslationKeyboardService : InputMethodService() {
             profile = container.refreshHardwareProfile(),
             includeRag = false,
             includeTools = false,
-            modeOverride = PreferredAiMode.LOCAL_GGUF,
+            modeOverride = mode,
             resetContextBeforeRun = true,
-            modelRole = ModelRole.TRANSLATION
+            modelRole = ModelRole.TRANSLATION,
+            expectedCloudBaseUrl = cloudUrl,
+            expectedCloudModel = cloudModel
         ).collect {
             when (it) {
-                is AiStreamEvent.Completed -> result = it.fullText.trim()
+                is AiStreamEvent.Token -> {
+                    tokenAccum.append(it.delta)
+                    previewText.text = tokenAccum.toString()
+                    previewScroll.visibility = View.VISIBLE
+                }
+                is AiStreamEvent.Completed -> result = it.fullText.ifBlank { tokenAccum.toString() }.trim()
                 is AiStreamEvent.Error -> failed = true
                 else -> Unit
             }
@@ -691,7 +890,19 @@ class TranslationKeyboardService : InputMethodService() {
         val result = preview ?: return
         if (!inDraft || !policy.translate || !draft.matches(result.snapshot) ||
             currentInputConnection !== result.connection) return
-        if (runCatching { result.connection.commitText(result.text, 1) }.getOrDefault(false)) {
+        val replaceChars = seededBeforeCursorChars
+        val ok = runCatching {
+            result.connection.beginBatchEdit()
+            try {
+                if (!selection && replaceChars > 0) {
+                    result.connection.deleteSurroundingText(replaceChars, 0)
+                }
+                result.connection.commitText(result.text, 1)
+            } finally {
+                result.connection.endBatchEdit()
+            }
+        }.getOrDefault(false)
+        if (ok) {
             leaveDraft()
             rebuildKeys()
         } else {
@@ -722,8 +933,9 @@ class TranslationKeyboardService : InputMethodService() {
         sourceButton.contentDescription = tr("لغة النص الأصلي: $sourceLabel", "Source language: $sourceLabel")
         targetButton.contentDescription = tr("لغة الترجمة: ${translationTarget.label}", "Translation language: ${translationTarget.label}")
         translateButton.isEnabled = draft.text.isNotBlank() && translationJob == null
+        pasteButton.isEnabled = translationJob == null
         insertButton.isEnabled = preview != null
         clearButton.isEnabled = draft.text.isNotEmpty()
-        listOf(translateButton, insertButton, clearButton).forEach { it.alpha = if (it.isEnabled) 1f else 0.52f }
+        listOf(pasteButton, translateButton, insertButton, clearButton).forEach { it.alpha = if (it.isEnabled) 1f else 0.52f }
     }
 }

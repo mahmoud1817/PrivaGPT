@@ -20,7 +20,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.HorizontalDivider
@@ -145,6 +147,32 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 val agentStatus by vm.agentRuntimeStatus.collectAsState()
+                val cloudDisclosure by vm.pendingCloudDisclosure.collectAsState()
+
+                cloudDisclosure?.let { req ->
+                    AlertDialog(
+                        onDismissRequest = { vm.cancelCloudDisclosureAndStayLocal() },
+                        title = { Text(tr("تفعيل الذكاء الاصطناعي الأونلاين؟", "Enable Online AI Mode?")) },
+                        text = {
+                            Text(
+                                tr(
+                                    "في هذا الوضع ستُرسل أسئلتك إلى الخادم المحدد (${req.providerLabel}) بصيغة متوافقة مع OpenAI. يمكنك تعديل الرابط والمفتاح والنموذج في إعدادات المزوّد السحابي، كما يمكنك إيقاف الاتصال في أي وقت.",
+                                    "Prompts in this mode are sent to your configured OpenAI-compatible provider (${req.providerLabel}). You can edit the endpoint, API key, and model ID anytime."
+                                )
+                            )
+                        },
+                        confirmButton = {
+                            Button(onClick = { vm.acknowledgeCloudDisclosure() }) {
+                                Text(tr("تفعيل والمتابعة", "Enable & Continue"))
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { vm.cancelCloudDisclosureAndStayLocal() }) {
+                                Text(tr("البقاء في الوضع المحلي", "Stay Local"))
+                            }
+                        }
+                    )
+                }
 
                 val tabState = rememberSaveableStateHolder()
                 val tabs = mapOf(
@@ -244,7 +272,8 @@ class MainActivity : ComponentActivity() {
                             if (!keyboardVisible) Column {
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                                 NavigationBar(
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainer
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSurface
                                 ) {
                                     PRIVA_TAB_ORDER.forEach { idx ->
                                         val (label, icon) = tabs.getValue(idx)
@@ -261,7 +290,10 @@ class MainActivity : ComponentActivity() {
                                             label = {
                                                 Text(
                                                     text = label,
-                                                    maxLines = 2
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
                                             }
                                         )

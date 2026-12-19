@@ -42,6 +42,7 @@ fun ToolTopBar(
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+        contentColor = MaterialTheme.colorScheme.onSurface,
         tonalElevation = 2.dp,
         modifier = Modifier.fillMaxWidth()
     ) {

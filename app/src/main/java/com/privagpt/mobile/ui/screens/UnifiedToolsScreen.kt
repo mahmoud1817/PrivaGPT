@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
@@ -227,11 +228,13 @@ internal fun UnifiedToolsScreen(
                     if (filteredByUser) {
                         Surface(shape = MaterialTheme.shapes.medium,
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.fillMaxWidth(), content = headerContent)
                     } else {
                         Surface(onClick = { expandedGroup = section.name.takeUnless { showRows } },
                             shape = MaterialTheme.shapes.medium,
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.fillMaxWidth(), content = headerContent)
                     }
                 }
@@ -245,6 +248,10 @@ internal fun UnifiedToolsScreen(
                         rowEntries.forEach { entry ->
                             val isFav = entry.key in favSet
                             Card(
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSurface
+                                ),
                                 modifier = Modifier
                                     .weight(1f)
                                     .then(if (rowEntries.size > 1) Modifier.fillMaxHeight() else Modifier)

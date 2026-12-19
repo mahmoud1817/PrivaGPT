@@ -180,11 +180,20 @@ fun InterpreterScreen(
         val backend = if (useApi) SubtitleBackend.API else SubtitleBackend.LOCAL
         scope.launch {
             try {
-                val output = SubtitleInference.translate(container, clean, MediaSubtitleOptions(
-                    backend = backend,
-                    sourceCode = LanguageCatalog.byName(srcLang).code,
-                    targetLanguage = dstLang
-                ))
+                val output = SubtitleInference.translate(
+                    container = container,
+                    text = clean,
+                    options = MediaSubtitleOptions(
+                        backend = backend,
+                        sourceCode = LanguageCatalog.byName(srcLang).code,
+                        targetLanguage = dstLang
+                    ),
+                    onPartialTranslation = { liveText ->
+                        withContext(Dispatchers.Main) {
+                            statusBanner = "⚡ $liveText"
+                        }
+                    }
+                )
                 if (output.isBlank()) {
                     statusBanner = null
                     errorBanner = if (backend == SubtitleBackend.LOCAL) "لم تكتمل الترجمة. راجع إعداد نموذج الترجمة المحلي."
@@ -250,7 +259,14 @@ fun InterpreterScreen(
                     statusBanner = null
                 } else {
                     draft = spoken
-                    statusBanner = "راجع النص، وبعدها اضغط اتجاه الترجمة المناسب."
+                    val isMyTurn = sourceLanguage.equals(myLang, ignoreCase = true)
+                    val dstLang = if (isMyTurn) partnerLang else myLang
+                    val speakerLabel = if (isMyTurn) "أنت" else "الطرف الآخر"
+                    if (!sourceLanguage.equals(dstLang, ignoreCase = true)) {
+                        submitTurn(spoken, speakerLabel, sourceLanguage, dstLang)
+                    } else {
+                        statusBanner = "راجع النص، وبعدها اضغط اتجاه الترجمة المناسب."
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled

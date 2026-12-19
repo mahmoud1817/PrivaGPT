@@ -116,6 +116,12 @@ class EngineController(
     private val _connectionTestResult = MutableStateFlow<ProviderHealthResult?>(null)
     val connectionTestResult: StateFlow<ProviderHealthResult?> = _connectionTestResult.asStateFlow()
 
+    private val _isFetchingCloudModels = MutableStateFlow(false)
+    val isFetchingCloudModels: StateFlow<Boolean> = _isFetchingCloudModels.asStateFlow()
+
+    private val _discoveredCloudModels = MutableStateFlow<List<String>>(emptyList())
+    val discoveredCloudModels: StateFlow<List<String>> = _discoveredCloudModels.asStateFlow()
+
     private val _pendingCloudDisclosure = MutableStateFlow<CloudDisclosureRequest?>(null)
     val pendingCloudDisclosure: StateFlow<CloudDisclosureRequest?> = _pendingCloudDisclosure.asStateFlow()
 
@@ -260,6 +266,38 @@ class EngineController(
                 _connectionTestResult.value = container.cloudProvider.testConnection(profile)
             } finally {
                 _isTestingConnection.value = false
+            }
+        }
+    }
+
+    fun fetchCloudModels(baseUrl: String, apiKeyDraft: String, onReady: () -> Unit = {}) {
+        if (_isFetchingCloudModels.value) return
+        _isFetchingCloudModels.value = true
+        scope.launch {
+            try {
+                val trimmedUrl = baseUrl.trim()
+                val suppliedKey = EndpointOriginPolicy.sanitizeApiKey(apiKeyDraft)
+                if (suppliedKey.isNotBlank()) {
+                    saveApiConfig(trimmedUrl, suppliedKey, _engineConfig.value.apiModel)
+                }
+                val effectiveUrl = _engineConfig.value.baseUrl.takeIf { suppliedKey.isNotBlank() } ?: trimmedUrl
+                val keyToUse = suppliedKey.ifBlank { container.keyStore.getApiKeyForUrl(effectiveUrl) }
+                val res = container.cloudClient.fetchAvailableModels(effectiveUrl, keyToUse)
+                res.onSuccess { list ->
+                    _discoveredCloudModels.value = list
+                    if (list.isEmpty()) {
+                        postFeedback(AppLocale.pick(
+                            "لم يُرجع المزوّد قائمة نماذج تلقائية؛ يمكنك كتابة معرّف النموذج يدويًا.",
+                            "The provider returned an empty model list; enter the Model ID manually."
+                        ))
+                    } else {
+                        onReady()
+                    }
+                }.onFailure { err ->
+                    postFeedback(err.message ?: AppLocale.pick("تعذّر جلب قائمة النماذج من الخادم.", "Could not fetch models from endpoint."))
+                }
+            } finally {
+                _isFetchingCloudModels.value = false
             }
         }
     }

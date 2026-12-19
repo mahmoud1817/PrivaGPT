@@ -78,6 +78,7 @@ internal fun ModelStatusBar(vm: PrivaViewModel, onManage: () -> Unit, modifier: 
     val openLabel = tr("إدارة النماذج", "Manage models")
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         modifier = modifier.fillMaxWidth()
     ) {
         Row(

@@ -25,6 +25,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -101,7 +103,7 @@ class OpenAiCompatibleClient internal constructor(private val client: OkHttpClie
             return@callbackFlow
         }
 
-        val endpoint = if (effectiveBase.endsWith("/chat/completions")) effectiveBase else "$effectiveBase/chat/completions"
+        val endpoint = resolveChatCompletionsEndpoint(effectiveBase)
         val normalizedModel = com.privagpt.mobile.core.security.ManualCloudModel.normalize(effectiveBase, model)
         if (normalizedModel.isBlank()) {
             trySendBlocking(AiStreamEvent.Error("Select a cloud model in AI Engine settings."))
@@ -250,11 +252,20 @@ class OpenAiCompatibleClient internal constructor(private val client: OkHttpClie
                         val toolAccum = mutableMapOf<Int, Pair<StringBuilder, StringBuilder>>()
 
                         var finished = false
+                        var sawSseFrame = false
+                        val rawNonSseLines = StringBuilder()
                         BufferedReader(InputStreamReader(bodyStream, Charsets.UTF_8)).use { reader ->
                             var line: String?
                             while (reader.readLine().also { line = it } != null) {
-                                val trimmed = line?.trim().orEmpty()
-                                if (!trimmed.startsWith("data:")) continue
+                                val rawLine = line.orEmpty()
+                                val trimmed = rawLine.trim()
+                                if (!trimmed.startsWith("data:")) {
+                                    if (!sawSseFrame && trimmed.isNotEmpty() && rawNonSseLines.length < 262_144) {
+                                        rawNonSseLines.append(rawLine).append('\n')
+                                    }
+                                    continue
+                                }
+                                sawSseFrame = true
                                 val data = trimmed.removePrefix("data:").trim()
                                 if (data == "[DONE]") {
                                     finished = true
@@ -268,10 +279,10 @@ class OpenAiCompatibleClient internal constructor(private val client: OkHttpClie
                                 try {
                                     val choices = root["choices"]?.jsonArray ?: continue
                                     val first = choices.firstOrNull()?.jsonObject ?: continue
-                                    val delta = first["delta"] as? JsonObject
+                                    val delta = (first["delta"] as? JsonObject) ?: (first["message"] as? JsonObject)
 
-                                    val contentDelta = delta?.get("content")?.jsonPrimitive?.contentOrNull
-                                    if (!contentDelta.isNullOrEmpty()) {
+                                    val contentDelta = extractFlexibleTextContent(delta?.get("content"))
+                                    if (contentDelta.isNotEmpty()) {
                                         textAccum.append(contentDelta)
                                         trySendBlocking(AiStreamEvent.Token(contentDelta))
                                     }
@@ -294,6 +305,35 @@ class OpenAiCompatibleClient internal constructor(private val client: OkHttpClie
                                     }
                                 } catch (error: IllegalArgumentException) {
                                     throw IOException("The provider sent an unreadable response.", error)
+                                }
+                            }
+                        }
+                        if (!finished && !sawSseFrame && rawNonSseLines.isNotBlank()) {
+                            val jsonBody = rawNonSseLines.toString().trim()
+                            val root = runCatching { json.parseToJsonElement(jsonBody) as? JsonObject }.getOrNull()
+                            if (root != null) {
+                                if (root["error"] is JsonObject) throw IOException("The provider interrupted its response.")
+                                val first = root["choices"]?.jsonArray?.firstOrNull()?.jsonObject
+                                val msg = first?.get("message") as? JsonObject
+                                val content = extractFlexibleTextContent(msg?.get("content"))
+                                if (content.isNotEmpty()) {
+                                    textAccum.append(content)
+                                    trySendBlocking(AiStreamEvent.Token(content))
+                                }
+                                val tcArr = msg?.get("tool_calls")?.jsonArray
+                                tcArr?.forEachIndexed { fallbackIdx, tcEl ->
+                                    val obj = tcEl as? JsonObject ?: return@forEachIndexed
+                                    val idx = (obj["index"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: fallbackIdx
+                                    val fn = obj["function"] as? JsonObject ?: return@forEachIndexed
+                                    val namePart = (fn["name"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                                    val argsPart = (fn["arguments"] as? JsonPrimitive)?.contentOrNull ?: fn["arguments"]?.toString().orEmpty()
+                                    val entry = toolAccum.getOrPut(idx) { StringBuilder() to StringBuilder() }
+                                    entry.first.append(namePart)
+                                    entry.second.append(argsPart)
+                                }
+                                when ((first?.get("finish_reason") as? JsonPrimitive)?.contentOrNull) {
+                                    "error", "content_filter", "length" -> throw IOException("The provider stopped before the response was complete.")
+                                    else -> if (first != null) finished = true
                                 }
                             }
                         }
@@ -619,7 +659,7 @@ class OpenAiCompatibleClient internal constructor(private val client: OkHttpClie
             )
         }
 
-        val endpoint = if (effectiveBase.endsWith("/chat/completions")) effectiveBase else "$effectiveBase/chat/completions"
+        val endpoint = resolveChatCompletionsEndpoint(effectiveBase)
         val normalizedModel = ManualCloudModel.normalize(effectiveBase, model)
         if (normalizedModel.isBlank()) {
             return@withContext ProviderHealthResult(
@@ -672,9 +712,9 @@ class OpenAiCompatibleClient internal constructor(private val client: OkHttpClie
                 }
                 val raw = resp.body?.string().orEmpty()
                 val reply = runCatching {
-                    json.parseToJsonElement(raw).jsonObject["choices"]?.jsonArray
+                    val contentEl = json.parseToJsonElement(raw).jsonObject["choices"]?.jsonArray
                         ?.firstOrNull()?.jsonObject?.get("message")?.jsonObject?.get("content")
-                        ?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                    extractFlexibleTextContent(contentEl).trim()
                 }.getOrDefault("")
                 ProviderHealthResult(
                     ok = true,
@@ -691,11 +731,106 @@ class OpenAiCompatibleClient internal constructor(private val client: OkHttpClie
         }
     }
 
+    /**
+     * Fetches available model IDs from an OpenAI-compatible `GET /models` endpoint.
+     */
+    suspend fun fetchAvailableModels(
+        baseUrl: String,
+        apiKey: String
+    ): Result<List<String>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanBase = baseUrl.trim().trimEnd('/')
+            require(cleanBase.isNotBlank()) {
+                AppLocale.pick("أدخل رابط الخادم أولاً.", "Enter Base URL first.")
+            }
+            val (effectiveBase, cleanKey) = resolveEffectiveEndpoint(cleanBase, apiKey)
+            EndpointOriginPolicy.validateRequestTransport(effectiveBase)?.let { error(it) }
+            val isLocal = ProviderErrorClassifier.isLocalOrLanUrl(effectiveBase)
+            require(cleanKey.isNotBlank() || isLocal) {
+                AppLocale.pick("أدخل مفتاح API أولاً ثم اجلب النماذج.", "Enter API key first to fetch models.")
+            }
+            val modelsUrl = resolveModelsEndpoint(effectiveBase)
+            val reqBuilder = Request.Builder()
+                .url(modelsUrl)
+                .get()
+                .header("Accept", "application/json")
+            if (cleanKey.isNotBlank()) {
+                reqBuilder.header("Authorization", "Bearer $cleanKey")
+            }
+            val listClient = client.newBuilder()
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(15, TimeUnit.SECONDS)
+                .build()
+            listClient.newCall(reqBuilder.build()).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    val errBody = resp.body?.string()?.take(240).orEmpty()
+                    val (_, friendly) = ProviderErrorClassifier.classifyHttpError(resp.code, errBody)
+                    error(friendly)
+                }
+                val body = resp.body?.string().orEmpty()
+                parseModelsResponseJson(body)
+            }
+        }
+    }
+
     companion object {
         const val MAX_IMAGE_UPLOAD_BYTES = 8L * 1024L * 1024L
         const val MAX_AUDIO_UPLOAD_BYTES = 12L * 1024L * 1024L
         private const val MAX_RETRIES = 2
         private val BACKOFF_MS = longArrayOf(650L, 1500L)
+
+        internal fun extractFlexibleTextContent(element: JsonElement?): String = when (element) {
+            null, is JsonNull -> ""
+            is JsonPrimitive -> element.contentOrNull.orEmpty()
+            is JsonArray -> buildString {
+                element.forEach { part ->
+                    when (part) {
+                        is JsonPrimitive -> append(part.contentOrNull.orEmpty())
+                        is JsonObject -> {
+                            val txt = (part["text"] as? JsonPrimitive)?.contentOrNull
+                                ?: (part["content"] as? JsonPrimitive)?.contentOrNull
+                            if (!txt.isNullOrEmpty()) append(txt)
+                        }
+                        else -> Unit
+                    }
+                }
+            }
+            is JsonObject -> (element["text"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+        }
+
+        internal fun resolveChatCompletionsEndpoint(effectiveBase: String): String {
+            val trimmed = effectiveBase.trim().trimEnd('/')
+            if (trimmed.endsWith("/chat/completions", ignoreCase = true)) return trimmed
+            val path = runCatching { java.net.URI(trimmed).path }.getOrNull().orEmpty().trim('/')
+            return if (path.isEmpty()) "$trimmed/v1/chat/completions" else "$trimmed/chat/completions"
+        }
+
+        internal fun resolveModelsEndpoint(effectiveBase: String): String {
+            val trimmed = effectiveBase.trim().trimEnd('/')
+            if (trimmed.endsWith("/chat/completions", ignoreCase = true)) {
+                return trimmed.dropLast("/chat/completions".length) + "/models"
+            }
+            if (trimmed.endsWith("/models", ignoreCase = true)) return trimmed
+            val path = runCatching { java.net.URI(trimmed).path }.getOrNull().orEmpty().trim('/')
+            return if (path.isEmpty()) "$trimmed/v1/models" else "$trimmed/models"
+        }
+
+        internal fun parseModelsResponseJson(rawJson: String): List<String> {
+            if (rawJson.isBlank()) return emptyList()
+            val parser = Json { ignoreUnknownKeys = true }
+            val root = runCatching { parser.parseToJsonElement(rawJson) }.getOrNull() ?: return emptyList()
+            val arr = when (root) {
+                is JsonArray -> root
+                is JsonObject -> (root["data"] as? JsonArray) ?: (root["models"] as? JsonArray)
+                else -> null
+            } ?: return emptyList()
+            return arr.mapNotNull { item ->
+                val obj = item as? JsonObject ?: return@mapNotNull null
+                val rawId = (obj["id"] as? JsonPrimitive)?.contentOrNull
+                    ?: (obj["name"] as? JsonPrimitive)?.contentOrNull
+                rawId?.trim()?.removePrefix("models/")?.takeIf { it.isNotEmpty() }
+            }.distinct().sorted()
+        }
 
         fun resolveEffectiveEndpoint(baseUrl: String, apiKey: String): Pair<String, String> {
             val cleanBase = baseUrl.trim().trimEnd('/')

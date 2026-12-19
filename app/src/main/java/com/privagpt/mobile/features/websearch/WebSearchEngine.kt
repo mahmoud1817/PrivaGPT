@@ -17,6 +17,8 @@ import okhttp3.Request
 import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
+import java.time.LocalDate
+import java.time.format.TextStyle
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
@@ -52,6 +54,36 @@ object WebSearchEngine {
     private val DDG_ANCHOR_HREF_FIRST = Regex("""(?is)<a[^>]*href="([^"]+)"[^>]*class="[^"]*result__a[^"]*"[^>]*>(.*?)</a>""")
     private val DDG_SNIPPET_REGEX = Regex("""(?is)class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</(?:a|div|span)>""")
     private val JSON_PARSER = Json { ignoreUnknownKeys = true }
+
+    private val SPAM_CLONE_DOMAINS = setOf(
+        "calendardate.com",
+        "todaydateandtime.com",
+        "todaytimeanddate.com",
+        "todaysdatenow.com",
+        "whatisthedatetoday.com",
+        "datedaytoday.com",
+        "todays-date.net",
+        "currentdate.org"
+    )
+
+    private val AUTHORITATIVE_DOMAIN_SUFFIXES = listOf(
+        "wikipedia.org",
+        ".gov",
+        ".edu",
+        ".ac.uk",
+        "reuters.com",
+        "bbc.com",
+        "bbc.co.uk",
+        "aljazeera.net",
+        "aljazeera.com",
+        "apnews.com",
+        "developer.android.com",
+        "kotlinlang.org",
+        "github.com",
+        "timeanddate.com",
+        "who.int",
+        "un.org"
+    )
 
     private val cacheLock = Any()
     private val lruCache = object : LinkedHashMap<String, List<WebSearchHit>>(32, 0.75f, true) {
@@ -318,8 +350,49 @@ object WebSearchEngine {
             if (wikiEnglishDeferred != null) {
                 merged.addAll(wikiEnglishDeferred.await())
             }
-            merged.distinctBy { it.url.trimEnd('/') }.take(8)
+            rankAndFilterHits(merged).take(6)
         }
+    }
+
+    internal fun rankAndFilterHits(rawHits: List<WebSearchHit>): List<WebSearchHit> {
+        if (rawHits.isEmpty()) return emptyList()
+        val nonSpam = rawHits.filterNot { hit ->
+            val dom = hit.sourceDomain.lowercase(Locale.ROOT).removePrefix("www.")
+            dom in SPAM_CLONE_DOMAINS || SPAM_CLONE_DOMAINS.any { dom.endsWith(".$it") }
+        }
+        val pool = nonSpam.ifEmpty { rawHits }
+        val hasSubstantiveSnippets = pool.any { !it.snippet.startsWith("Web search result from ") && it.snippet.length >= 24 }
+        val cleaned = if (hasSubstantiveSnippets) {
+            pool.filterNot { it.snippet.startsWith("Web search result from ") }
+        } else pool
+
+        val scored = cleaned
+            .distinctBy { it.url.trimEnd('/') }
+            .sortedByDescending { scoreHitQuality(it) }
+
+        val domainCounts = mutableMapOf<String, Int>()
+        val diversified = mutableListOf<WebSearchHit>()
+        for (hit in scored) {
+            val dom = hit.sourceDomain.lowercase(Locale.ROOT).removePrefix("www.")
+            val maxPerDomain = if (dom.endsWith("wikipedia.org")) 2 else 1
+            val current = domainCounts.getOrDefault(dom, 0)
+            if (current < maxPerDomain) {
+                domainCounts[dom] = current + 1
+                diversified.add(hit)
+            }
+        }
+        return diversified.ifEmpty { scored }
+    }
+
+    private fun scoreHitQuality(hit: WebSearchHit): Int {
+        val dom = hit.sourceDomain.lowercase(Locale.ROOT).removePrefix("www.")
+        var score = 0
+        if (AUTHORITATIVE_DOMAIN_SUFFIXES.any { dom == it || dom.endsWith(it) }) score += 40
+        if (hit.url.startsWith("https://")) score += 5
+        if (!hit.snippet.startsWith("Web search result from ")) score += 15
+        if (hit.snippet.length >= 60) score += 10
+        if (hit.snippet.any { it.isDigit() }) score += 4
+        return score
     }
 
     private fun fetchUrlText(url: String): String = runCatching {
@@ -347,11 +420,29 @@ object WebSearchEngine {
         }
     }.getOrDefault("")
 
-    fun buildAiSynthesisPrompt(query: String, hits: List<WebSearchHit>): String {
-        val contextLines = hits.take(6).mapIndexed { idx, hit ->
+    fun buildAiSynthesisPrompt(
+        query: String,
+        hits: List<WebSearchHit>,
+        referenceDate: LocalDate = LocalDate.now()
+    ): String {
+        val filteredHits = rankAndFilterHits(hits).take(6)
+        val effectiveHits = filteredHits.ifEmpty { hits.take(6) }
+        val contextLines = effectiveHits.mapIndexed { idx, hit ->
             "[${idx + 1}] ${hit.title} (${hit.sourceDomain}): ${hit.snippet}"
         }.joinToString("\n")
-        return "Answer the user query concisely using ONLY the live web sources below and cite facts inline using [1], [2], etc. Match the query language.\n\nQuery: $query\n\nSources:\n$contextLines"
+        val dayEn = referenceDate.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
+        return buildString {
+            appendLine("Answer the user query accurately and concisely using the verified reference date and live web sources below.")
+            appendLine("Rules:")
+            appendLine("1. Match the user's query language.")
+            appendLine("2. State every fact, date, name, or number explicitly in words/digits FIRST, then place inline citations like [1] after the statement.")
+            appendLine("3. NEVER write '[1]' as a placeholder in place of an actual value (for example, NEVER write 'The date today is [1].' — always state the actual date explicitly).")
+            appendLine("4. Verified current local calendar date: $referenceDate ($dayEn).")
+            appendLine()
+            appendLine("Query: $query")
+            appendLine()
+            append("Sources:\n$contextLines")
+        }
     }
 
     fun formatMarkdownReport(response: WebSearchResponse, aiAnswer: String?): String = buildString {

@@ -102,6 +102,8 @@ class PrivaViewModel(application: Application, savedStateHandle: androidx.lifecy
     val accessibilityWasPreviouslyEnabled: StateFlow<Boolean> = engineController.accessibilityWasPreviouslyEnabled
     val isTestingConnection: StateFlow<Boolean> = engineController.isTestingConnection
     val connectionTestResult: StateFlow<ProviderHealthResult?> = engineController.connectionTestResult
+    val isFetchingCloudModels: StateFlow<Boolean> = engineController.isFetchingCloudModels
+    val discoveredCloudModels: StateFlow<List<String>> = engineController.discoveredCloudModels
     val pendingCloudDisclosure: StateFlow<CloudDisclosureRequest?> = engineController.pendingCloudDisclosure
     val pendingMeteredDownload: StateFlow<MeteredDownloadRequest?> = engineController.pendingMeteredDownload
     val installedAppsCount: StateFlow<Int> = engineController.installedAppsCount
@@ -133,6 +135,7 @@ class PrivaViewModel(application: Application, savedStateHandle: androidx.lifecy
     fun completeOnboarding() = engineController.completeOnboarding()
     fun reopenOnboarding() = engineController.reopenOnboarding()
     fun testCloudConnection(baseUrl: String? = null, apiKey: String? = null, model: String? = null) = engineController.testCloudConnection(baseUrl, apiKey, model)
+    fun fetchCloudModels(baseUrl: String, apiKeyDraft: String, onReady: () -> Unit = {}) = engineController.fetchCloudModels(baseUrl, apiKeyDraft, onReady)
     fun clearAuditLog() = engineController.clearAuditLog()
     fun startCustomUrlDownload(rawInput: String, sha256: String? = null, allowMetered: Boolean = container.keyStore.allowMobileDataDownloads) = engineController.startCustomUrlDownload(rawInput, sha256, allowMetered)
     fun confirmMeteredDownload(rememberChoice: Boolean = false) = engineController.confirmMeteredDownload(rememberChoice)

@@ -29,6 +29,7 @@ import com.privagpt.mobile.features.assistanttrigger.AssistantShortcutPolicy
 import com.privagpt.mobile.features.assistanttrigger.DoublePressKeyDetector
 import com.privagpt.mobile.features.assistanttrigger.ShortcutDispatcher
 import com.privagpt.mobile.features.assistanttrigger.ShortcutTargetAction
+import com.privagpt.mobile.features.magicportal.FloatingSmartPortalRail
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -118,7 +119,14 @@ class PrivaAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        val pkg = event?.packageName?.toString()?.trim().orEmpty()
+        if (event == null) return
+        val ksImmediate = (applicationContext as? PrivaGptApplication)?.container?.keyStore
+        FloatingSmartPortalRail.onAccessibilityEvent(
+            service = this,
+            event = event,
+            customBlockedPackages = ksImmediate?.customBlockedPackages ?: emptySet()
+        )
+        val pkg = event.packageName?.toString()?.trim().orEmpty()
         if (pkg.isEmpty() || pkg == packageName || pkg == "com.android.systemui") return
 
         val now = SystemClock.elapsedRealtime()
@@ -148,6 +156,7 @@ class PrivaAccessibilityService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     override fun onDestroy() {
+        FloatingSmartPortalRail.dismiss()
         a11yButtonCallback?.let { cb ->
             runCatching { accessibilityButtonController.unregisterAccessibilityButtonCallback(cb) }
         }

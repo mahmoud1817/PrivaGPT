@@ -77,11 +77,12 @@ class MagicPortalActivity : ComponentActivity() {
                     contentAlignment = Alignment.BottomEnd
                 ) {
                     Surface(
-                        modifier = Modifier.sizeIn(maxWidth = 400.dp).heightIn(max = 440.dp),
-                        shape = RoundedCornerShape(26.dp),
+                        modifier = Modifier.sizeIn(maxWidth = 420.dp).heightIn(max = 520.dp),
+                        shape = RoundedCornerShape(28.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        tonalElevation = 7.dp,
-                        shadowElevation = 10.dp
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        tonalElevation = 8.dp,
+                        shadowElevation = 14.dp
                     ) {
                         if (received.imageShare) {
                             SmartPortalImagePanel(received.image, onClose = { finish() })
@@ -172,7 +173,7 @@ private fun SmartPortalImagePanel(uri: Uri?, onClose: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically) {
-            Text("Smart Portal", style = MaterialTheme.typography.titleLarge)
+            Text(tr("⚡ البوابة الذكية", "⚡ Smart Portal"), style = MaterialTheme.typography.titleLarge)
             TextButton(onClick = onClose) { Text(tr("إغلاق", "Close")) }
         }
         val bitmap = preview

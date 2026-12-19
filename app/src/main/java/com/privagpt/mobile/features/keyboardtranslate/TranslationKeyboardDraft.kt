@@ -21,6 +21,13 @@ internal class TranslationKeyboardDraft {
         revision++
     }
 
+    fun set(value: String) {
+        if (!allowed) return
+        val trimmed = value.take(1_500)
+        text = trimmed
+        revision++
+    }
+
     fun backspace() {
         if (!allowed || text.isEmpty()) return
         val start = text.offsetByCodePoints(text.length, -1)

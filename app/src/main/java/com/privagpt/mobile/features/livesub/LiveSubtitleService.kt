@@ -417,7 +417,18 @@ class LiveSubtitleService : Service() {
                     // active/Hybrid mode as an implicit fallback. Speech and text lanes are separate.
                     val translationStartedNs = SystemClock.elapsedRealtimeNanos()
                     val translated = try {
-                        SubtitleInference.translate(container, caption.original, sessionOptions)
+                        SubtitleInference.translate(container, caption.original, sessionOptions) { livePartial ->
+                            withContext(Dispatchers.Main) {
+                                if (pipelineGeneration == generation && !isPaused) {
+                                    val isCurrentLatest = synchronized(transcriptLog) {
+                                        caption.logIndex == transcriptLog.lastIndex
+                                    }
+                                    if (isCurrentLatest) {
+                                        translatedCaption = livePartial
+                                    }
+                                }
+                            }
+                        }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Exception) {
@@ -469,9 +480,22 @@ class LiveSubtitleService : Service() {
                 for (segment in segmentQueue) {
                     val dequeuedNs = SystemClock.elapsedRealtimeNanos()
                     WavAudioUtil.writePcm16MonoWav(segment.samples, sampleRate, file)
-                    val transcript = SubtitleInference.transcribe(
+                    val singlePassTarget = sessionOptions.targetLanguage?.takeIf {
+                        sessionOptions.backend == SubtitleBackend.API && container.keyStore.apiModel.isNotBlank()
+                    }
+                    val singlePassPair = if (singlePassTarget != null) {
+                        container.cloudClient.transcribeAndTranslateAudio(
+                            baseUrl = container.keyStore.apiBaseUrl,
+                            apiKey = container.keyStore.apiKey,
+                            wavFile = file,
+                            targetLanguage = singlePassTarget,
+                            model = container.keyStore.apiModel
+                        ).getOrNull()
+                    } else null
+                    val transcript = (singlePassPair?.first ?: SubtitleInference.transcribe(
                         container, file, sessionOptions.backend, sessionOptions.sourceCode, selectedWhisper
-                    ).trim()
+                    )).trim()
+                    val preTranslated = singlePassPair?.second?.trim().orEmpty()
                     val asrFinishedNs = SystemClock.elapsedRealtimeNanos()
                     withContext(Dispatchers.Main) {
                         if (pipelineGeneration != generation || isPaused ||
@@ -480,8 +504,8 @@ class LiveSubtitleService : Service() {
 
                         originalCaption = transcript
                         if (responsiveMic && translatedCaption.isNotBlank()) earlierMicTranslation = translatedCaption
-                        translatedCaption = ""
-                        val logIndex = appendSegment(transcript, "")
+                        translatedCaption = preTranslated
+                        val logIndex = appendSegment(transcript, preTranslated)
                         if (responsiveMic) {
                             val shownNs = SystemClock.elapsedRealtimeNanos()
                             _lastMicTiming.value = MicTimingUiState(
@@ -491,7 +515,7 @@ class LiveSubtitleService : Service() {
                             )
                         }
                         updateStatus(activeStatus)
-                        if (sessionOptions.targetLanguage != null) {
+                        if (sessionOptions.targetLanguage != null && preTranslated.isBlank()) {
                             translationRequests.trySend(LiveCaption(logIndex, transcript, segment.speechEndNs))
                         }
                     }

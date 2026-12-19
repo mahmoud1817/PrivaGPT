@@ -126,13 +126,17 @@ class CloudOpenAiProvider(
     fun supportsAssignedVision(): Boolean {
         val base = keyStore.apiBaseUrl.trim()
         val assigned = keyStore.cloudModelForRole(com.privagpt.mobile.ai.common.ModelRole.VISION, base)
-        return assigned.isNotBlank() || looksVisionCapable(keyStore.apiModel)
+        return assigned.isNotBlank() || looksVisionCapable(keyStore.apiModel) || keyStore.apiModel.isNotBlank()
     }
 
     private fun looksVisionCapable(modelId: String): Boolean {
         val lower = modelId.lowercase()
-        return lower.contains("gemini") || lower.contains("gpt-4") || lower.contains("claude") ||
-            lower.contains("vision") || lower.contains("vl")
+        return lower.contains("gemini") || lower.contains("gpt-4") || lower.contains("gpt-5") ||
+            lower.contains("o1") || lower.contains("o3") || lower.contains("o4") ||
+            lower.contains("claude") || lower.contains("vision") || lower.contains("vl") ||
+            lower.contains("pixtral") || lower.contains("gemma-3") || lower.contains("gemma-4") ||
+            lower.contains("llava") || lower.contains("molmo") || lower.contains("minicpm") ||
+            lower.contains("kimi") || lower.contains("nova") || lower.contains("omni")
     }
 
     override fun streamGenerate(request: ProviderRequest): Flow<AiStreamEvent> {

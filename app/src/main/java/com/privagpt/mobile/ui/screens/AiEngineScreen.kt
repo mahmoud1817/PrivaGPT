@@ -116,6 +116,10 @@ internal fun AiEngineScreen(vm: PrivaViewModel, panel: EngineSettingsPanel = Eng
     val pendingMetered by vm.pendingMeteredDownload.collectAsState()
     val isTestingConn by vm.isTestingConnection.collectAsState()
     val connResult by vm.connectionTestResult.collectAsState()
+    val isFetchingCloudModels by vm.isFetchingCloudModels.collectAsState()
+    val discoveredCloudModels by vm.discoveredCloudModels.collectAsState()
+    var showCloudModelPicker by remember { mutableStateOf(false) }
+    var cloudModelFilter by remember { mutableStateOf("") }
     val ramBoost by vm.ramBoostState.collectAsState()
     val benchmarkBanner by vm.benchmarkBanner.collectAsState()
 
@@ -175,8 +179,8 @@ internal fun AiEngineScreen(vm: PrivaViewModel, panel: EngineSettingsPanel = Eng
         if (modeRequired) Text(
             if (panel == EngineSettingsPanel.LOCAL)
                 tr("اختر الوضع المحلي أو الهجين لإدارة النماذج المحلية.", "Choose Local or Hybrid to manage local models.")
-            else tr("اختر الوضع السحابي أو الهجين لإدارة نقطة الاتصال. لا يتصل التطبيق بمزوّد لمجرد فتح هذه الصفحة.",
-                "Choose Cloud or Hybrid to manage the endpoint. Opening this page does not contact a provider."),
+            else tr("الوضع النشط حاليًا محلي؛ يمكنك ضبط خادم OpenAI-Compatible بالأسفل أو التبديل إلى الوضع السحابي / الهجين.",
+                "Current mode is Local; configure your OpenAI-compatible endpoint below or switch to Cloud / Hybrid."),
             style = MaterialTheme.typography.bodyMedium
         )
 
@@ -668,8 +672,8 @@ internal fun AiEngineScreen(vm: PrivaViewModel, panel: EngineSettingsPanel = Eng
             }
         }
 
-        // Cloud API config
-        if (panel.includes(EngineSettingsPanel.PROVIDER) && cloudMode) {
+        // Cloud API config (always accessible on PROVIDER panel so users can configure OpenAI-compatible endpoints freely)
+        if (panel == EngineSettingsPanel.PROVIDER || (panel.includes(EngineSettingsPanel.PROVIDER) && cloudMode)) {
             val matchedPreset = ApiPreset.entries.firstOrNull {
                 if (it == ApiPreset.GEMINI_OPENAI) GeminiStudioEndpoint.isGoogleOrigin(baseUrlDraft)
                 else baseUrlDraft.trim().trimEnd('/').equals(it.baseUrl.trimEnd('/'), ignoreCase = true)
@@ -838,10 +842,25 @@ internal fun AiEngineScreen(vm: PrivaViewModel, panel: EngineSettingsPanel = Eng
                         value = modelDraft,
                         onValueChange = { modelDraft = it },
                         label = { Text(tr("معرّف النموذج (Model ID)", "Model ID")) },
-                        supportingText = { Text(tr("أدخل معرّف النموذج لدى المزوّد.", "Enter the model ID from your provider.")) },
+                        supportingText = { Text(tr("أدخل معرّف النموذج أو اضغط «جلب النماذج» من أي خادم متوافق مع OpenAI.", "Enter Model ID or tap Fetch Models from any OpenAI-compatible server.")) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("ai_engine_cloud_model_id").revealEditorAboveIme()
                     )
+                    OutlinedButton(
+                        onClick = {
+                            cloudModelFilter = ""
+                            vm.fetchCloudModels(baseUrlDraft, apiKeyDraft) {
+                                showCloudModelPicker = true
+                            }
+                        },
+                        enabled = !isFetchingCloudModels && !keyStoreBusy && !transportIssue && baseUrlDraft.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            if (isFetchingCloudModels) tr("جارٍ جلب النماذج من /models...", "Fetching /models...")
+                            else tr("🔄 جلب النماذج المتاحة من الخادم (OpenAI /models)", "🔄 Fetch Available Models (/models)")
+                        )
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -850,9 +869,19 @@ internal fun AiEngineScreen(vm: PrivaViewModel, panel: EngineSettingsPanel = Eng
                             modifier = Modifier.weight(1f),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                             enabled = !keyStoreBusy && !transportIssue,
-                            onClick = { vm.saveApiConfig(baseUrlDraft, apiKeyDraft, modelDraft); apiKeyDraft = ""; showApiKey = false }
+                            onClick = {
+                                val saved = vm.saveApiConfig(baseUrlDraft, apiKeyDraft, modelDraft)
+                                apiKeyDraft = ""
+                                showApiKey = false
+                                if (saved && !cloudMode) {
+                                    vm.setAiMode(PreferredAiMode.CLOUD_OPENAI)
+                                }
+                            }
                         ) {
-                            Text(tr("حفظ الإعدادات", "Save settings"))
+                            Text(
+                                if (cloudMode) tr("حفظ الإعدادات", "Save settings")
+                                else tr("حفظ وتفعيل الأونلاين", "Save & Enable Online")
+                            )
                         }
                         OutlinedButton(
                             modifier = Modifier.weight(1f),
@@ -888,6 +917,49 @@ internal fun AiEngineScreen(vm: PrivaViewModel, panel: EngineSettingsPanel = Eng
             }
         }
 
+    }
+
+    if (showCloudModelPicker && discoveredCloudModels.isNotEmpty()) {
+        val visibleModels = remember(discoveredCloudModels, cloudModelFilter) {
+            val q = cloudModelFilter.trim()
+            if (q.isEmpty()) discoveredCloudModels
+            else discoveredCloudModels.filter { it.contains(q, ignoreCase = true) }
+        }
+        AlertDialog(
+            onDismissRequest = { showCloudModelPicker = false },
+            title = { Text(tr("اختر نموذجًا (${discoveredCloudModels.size})", "Select Model (${discoveredCloudModels.size})")) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = cloudModelFilter,
+                        onValueChange = { cloudModelFilter = it },
+                        label = { Text(tr("تصفية النماذج", "Filter models")) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Column(
+                        modifier = Modifier
+                            .heightIn(max = 280.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        visibleModels.take(150).forEach { id ->
+                            TextButton(
+                                onClick = {
+                                    modelDraft = id
+                                    showCloudModelPicker = false
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(id, modifier = Modifier.fillMaxWidth(), fontFamily = FontFamily.Monospace)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showCloudModelPicker = false }) { Text(tr("إغلاق", "Close")) }
+            }
+        )
     }
 
     if (confirmFreshKeyStore && keyStoreStatus == CredentialStorageStatus.PERMANENTLY_INVALIDATED) {

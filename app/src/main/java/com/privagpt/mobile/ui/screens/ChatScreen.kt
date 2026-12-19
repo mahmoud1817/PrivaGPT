@@ -19,6 +19,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -217,7 +219,7 @@ fun ChatScreen(
     val hardwareProfile by vm.hardwareProfile.collectAsState()
     var oversizedLoadPath by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(localOnly) { if (localOnly) attachWeb = false }
-    var autoSendVoice by rememberSaveable { mutableStateOf(false) }
+    var autoSendVoice by rememberSaveable { mutableStateOf(true) }
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val drawerScope = rememberCoroutineScope()
     var showModelSheet by remember { mutableStateOf(false) }
@@ -328,10 +330,16 @@ fun ChatScreen(
                 val previous = currentDraftFor(activeSessionId)
                 updateDraft(listOf(previous.trim(), spoken.trim()).filter(String::isNotBlank).joinToString(" "))
             } else if (micPressInProgress) {
-                earlyFinalSpeech = spoken
+                earlyFinalSpeech = listOf(earlyFinalSpeech.trim(), spoken.trim())
+                    .filter(String::isNotBlank)
+                    .joinToString(" ")
             } else if (pendingAutoSendOnFinal || autoSendVoice) {
                 pendingAutoSendOnFinal = false
-                dispatchVoicePrompt(spoken)
+                val combinedSpoken = listOf(earlyFinalSpeech.trim(), spoken.trim())
+                    .filter(String::isNotBlank)
+                    .joinToString(" ")
+                earlyFinalSpeech = ""
+                dispatchVoicePrompt(combinedSpoken)
             } else {
                 updateDraft(if (inputDraft.isBlank()) spoken else "$inputDraft $spoken")
             }
@@ -1128,57 +1136,104 @@ fun ChatScreen(
                                 }
                                 .focusable(enabled = !isStreaming)
                                 .pointerInput(isStreaming, activeSessionId) {
-                                    detectTapGestures(
-                                        onPress = {
-                                            if (isStreaming) return@detectTapGestures
-                                            if (reviewVoiceOnly && currentVoice.isListening) {
-                                                if (tryAwaitRelease()) toggleMicForReview()
-                                                return@detectTapGestures
+                                    val cancelDragPx = 96.dp.toPx()
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        if (isStreaming) return@awaitEachGesture
+                                        if (reviewVoiceOnly && currentVoice.isListening) {
+                                            do {
+                                                val ev = awaitPointerEvent()
+                                            } while (ev.changes.any { it.pressed })
+                                            toggleMicForReview()
+                                            return@awaitEachGesture
+                                        }
+                                        reviewVoiceOnly = false
+                                        val gestureSession = activeSessionId
+                                        val wasListening = currentVoice.isListening
+                                        val pressStart = android.os.SystemClock.elapsedRealtime()
+                                        val startX = down.position.x
+                                        var swipedToCancel = false
+                                        var pointerCanceled = false
+                                        micPressInProgress = true
+                                        earlyFinalSpeech = ""
+                                        if (!wasListening) {
+                                            isHoldRecording = true
+                                            pendingAutoSendOnFinal = false
+                                            voiceDraftOwner = gestureSession ?: 0L
+                                            currentVoice.onStartMic(null, true)
+                                        }
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            val activeChange = event.changes.firstOrNull { it.id == down.id }
+                                                ?: event.changes.firstOrNull()
+                                            if (activeChange != null && kotlin.math.abs(activeChange.position.x - startX) > cancelDragPx) {
+                                                swipedToCancel = true
+                                                break
                                             }
-                                            reviewVoiceOnly = false
-                                            val gestureSession = activeSessionId
-                                            val wasListening = currentVoice.isListening
-                                            val pressStart = android.os.SystemClock.elapsedRealtime()
-                                            micPressInProgress = true
-                                            earlyFinalSpeech = ""
-                                            if (!wasListening) {
-                                                isHoldRecording = true
-                                                pendingAutoSendOnFinal = false
-                                                voiceDraftOwner = gestureSession ?: 0L
-                                                currentVoice.onStartMic(null)
-                                            }
-                                            val released = tryAwaitRelease()
-                                            if (vm.activeSessionId.value != gestureSession) return@detectTapGestures
-                                            val gestureDraft = currentDraftFor(gestureSession)
-                                            val heldMs = android.os.SystemClock.elapsedRealtime() - pressStart
-                                            micPressInProgress = false
-                                            val finished = earlyFinalSpeech
-                                            earlyFinalSpeech = ""
-                                            isHoldRecording = false
-                                            if (!released) {
-                                                pendingAutoSendOnFinal = false
-                                                currentVoice.onCancelMic()
-                                            } else {
-                                                if (wasListening && heldMs < 350L) {
-                                                    // Short tap while already listening -> capture to draft & stop
-                                                    val txt = finished.ifBlank { currentVoice.onCaptureAndCancel() }
-                                                    if (txt.isNotBlank()) {
-                                                        vm.updateChatDraft(gestureSession, if (gestureDraft.isBlank()) txt else "$gestureDraft $txt")
-                                                    }
-                                                } else if (heldMs >= 350L) {
-                                                    // Hold-to-Talk & Release-to-Send immediately!
-                                                    if (finished.isNotBlank()) {
-                                                        dispatchVoicePrompt(finished)
-                                                    } else {
-                                                        pendingAutoSendOnFinal = true
-                                                        currentVoice.onStopMic()
-                                                    }
-                                                } else if (finished.isNotBlank()) {
-                                                    vm.updateChatDraft(gestureSession, listOf(gestureDraft.trim(), finished).filter { it.isNotEmpty() }.joinToString(" "))
-                                                }
+                                            if (event.changes.none { it.pressed }) {
+                                                break
                                             }
                                         }
-                                    )
+                                        if (vm.activeSessionId.value != gestureSession) {
+                                            micPressInProgress = false
+                                            isHoldRecording = false
+                                            return@awaitEachGesture
+                                        }
+                                        val heldMs = android.os.SystemClock.elapsedRealtime() - pressStart
+                                        micPressInProgress = false
+                                        isHoldRecording = false
+                                        if (swipedToCancel || pointerCanceled) {
+                                            earlyFinalSpeech = ""
+                                            pendingAutoSendOnFinal = false
+                                            currentVoice.onCancelMic()
+                                        } else if (wasListening && heldMs < 260L) {
+                                            // Tap to finish an already-running tap-recording: auto-send if autoSendVoice is on, else save draft
+                                            val partialNow = currentVoice.peekTranscript()
+                                            val txt = listOf(earlyFinalSpeech.trim(), partialNow.trim())
+                                                .filter(String::isNotBlank)
+                                                .joinToString(" ")
+                                            earlyFinalSpeech = ""
+                                            if (autoSendVoice) {
+                                                if (txt.isNotBlank()) {
+                                                    currentVoice.onCaptureAndCancel()
+                                                    dispatchVoicePrompt(txt)
+                                                } else {
+                                                    pendingAutoSendOnFinal = true
+                                                    currentVoice.onStopMic()
+                                                }
+                                            } else {
+                                                val cap = txt.ifBlank { currentVoice.onCaptureAndCancel() }
+                                                val gestureDraft = currentDraftFor(gestureSession)
+                                                if (cap.isNotBlank()) {
+                                                    vm.updateChatDraft(gestureSession, if (gestureDraft.isBlank()) cap else "$gestureDraft $cap")
+                                                }
+                                            }
+                                        } else if (heldMs >= 260L) {
+                                            // WhatsApp / Telegram Hold-to-Talk & Release-to-Send immediately!
+                                            val livePartial = currentVoice.peekTranscript()
+                                            val immediateFull = listOf(earlyFinalSpeech.trim(), livePartial.trim())
+                                                .filter(String::isNotBlank)
+                                                .joinToString(" ")
+                                            if (immediateFull.isNotBlank()) {
+                                                earlyFinalSpeech = ""
+                                                pendingAutoSendOnFinal = false
+                                                currentVoice.onCaptureAndCancel()
+                                                dispatchVoicePrompt(immediateFull)
+                                            } else {
+                                                pendingAutoSendOnFinal = true
+                                                currentVoice.onStopMic()
+                                            }
+                                        } else if (earlyFinalSpeech.isNotBlank()) {
+                                            val finished = earlyFinalSpeech
+                                            earlyFinalSpeech = ""
+                                            if (autoSendVoice) {
+                                                dispatchVoicePrompt(finished)
+                                            } else {
+                                                val gestureDraft = currentDraftFor(gestureSession)
+                                                vm.updateChatDraft(gestureSession, listOf(gestureDraft.trim(), finished).filter { it.isNotEmpty() }.joinToString(" "))
+                                            }
+                                        }
+                                    }
                                 }
                         ) {
                             Box(contentAlignment = Alignment.Center) {

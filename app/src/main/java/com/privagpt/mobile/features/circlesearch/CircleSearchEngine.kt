@@ -142,6 +142,27 @@ object CircleSearchEngine {
         }
     }
 
+    /**
+     * Live interactive extraction: prefers strictly enclosed UI nodes when circling a discrete icon,
+     * and falls back to bounding-box intersection/center-hit when circling full-width text lines or paragraphs.
+     */
+    internal fun extractSmartCircledNodes(
+        snapshot: ScreenSnapshot,
+        selection: CircleSelectionGeometry,
+        screenW: Int,
+        screenH: Int
+    ): List<ScreenNode> {
+        val strict = extractNodesInSelection(snapshot, selection, screenW, screenH)
+        if (strict.isNotEmpty()) return strict
+        return extractNodesInBounds(
+            snapshot = snapshot.copy(nodes = snapshot.nodes.filterNot { it.isPassword }),
+            box = selection.overlayBounds,
+            edgeTolerancePx = 18,
+            screenW = screenW,
+            screenH = screenH
+        )
+    }
+
     /** Stable label geometry on both sides of the screenshot, not merely a matching package name. */
     internal fun stableCircleLabels(before: ScreenSnapshot, after: ScreenSnapshot): ScreenSnapshot? {
         if (before.pkg != after.pkg || before.title != after.title) return null

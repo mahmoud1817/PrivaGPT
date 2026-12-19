@@ -55,12 +55,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -91,6 +95,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -464,6 +469,8 @@ class CircleToSearchOverlayService : Service() {
                     }
                     // Same package/title alone cannot detect scrolls or changing widget labels.
                     val stableLabels = CircleSearchEngine.stableCircleLabels(before, after)
+                        ?.takeIf { it.nodes.isNotEmpty() }
+                        ?: after
                     val frame = FrozenFrame(bitmap, display, stableLabels)
                     if (frame.geometry.mapDisplayBounds(BoundingBoxPx(0, 0, display.width, display.height)) == null) {
                         bitmap.recycle()
@@ -539,11 +546,11 @@ class CircleToSearchOverlayService : Service() {
         selectionDisplayPath = selection.displayPoints
         activeBox = selection.overlayBounds
         val nodes = frame.snapshot?.let {
-            CircleSearchEngine.extractNodesInSelection(it, selection, frame.display.width, frame.display.height)
+            CircleSearchEngine.extractSmartCircledNodes(it, selection, frame.display.width, frame.display.height)
         }.orEmpty()
         val sel = CircleSearchEngine.summarizeCircledContent(nodes, frame.snapshot?.pkg ?: "screen")
         summary = sel
-        editableQuery = sel.combinedText
+        editableQuery = sel.combinedText.ifBlank { sel.topSearchQuery }
         phase = CircleOverlayPhase.RESULTS
 
         val revision = ++cropRevision
@@ -644,12 +651,23 @@ class CircleToSearchOverlayService : Service() {
             return
         }
         val activeMode = container.keyStore.activeAiMode
-        val cloudBaseUrl = container.keyStore.apiBaseUrl
+        val cloudBaseUrl = container.keyStore.apiBaseUrl.trim()
         val resolvedVisionModel = container.keyStore.cloudModelForRole(ModelRole.VISION, cloudBaseUrl)
             .ifBlank { container.keyStore.apiModel.trim() }
+        val isLanCloud = com.privagpt.mobile.ai.provider.ProviderErrorClassifier.isLocalOrLanUrl(cloudBaseUrl)
+        val cloudReadyForVision = cloudBaseUrl.isNotBlank() &&
+            resolvedVisionModel.isNotBlank() &&
+            (isLanCloud || container.keyStore.hasApiKeyForUrl(cloudBaseUrl))
+        // When user explicitly taps "اسأل عن الصورة", allow routing to their configured Cloud Vision provider
+        // AFTER explicit confirmation even if global chat mode was set to LOCAL_GGUF.
+        val gateMode = if (cropFile != null && activeMode == PreferredAiMode.LOCAL_GGUF && cloudReadyForVision) {
+            PreferredAiMode.HYBRID_LOCAL_CLOUD
+        } else {
+            activeMode
+        }
         val visionPlan = evaluateCircleVisionPrivacyGate(
             useImage = cropFile != null,
-            activeMode = activeMode,
+            activeMode = gateMode,
             localOnlyBlocked = PrivacyFirewall.isBlocked(),
             cloudBaseUrl = cloudBaseUrl,
             visionModel = resolvedVisionModel,
@@ -658,10 +676,18 @@ class CircleToSearchOverlayService : Service() {
         )
         when (visionPlan.decision) {
             CircleVisionDecision.BLOCK_LOCAL_ONLY -> {
-                statusHint = "الوضع المحلي فقط يمنع إرسال الصورة للسحابة • Local-only mode blocks cloud upload."
+                val msg = "الوضع المحلي فقط يمنع إرسال الصورة للسحابة • أوقف وضع «محلي فقط» لتحليل الصور سحابيًا."
+                statusHint = msg
+                resultText = msg
                 return
             }
             CircleVisionDecision.REQUIRE_CLOUD_CONFIRMATION -> {
+                if (!cloudReadyForVision) {
+                    val msg = "لتحليل الصور بالذكاء الاصطناعي، اضبط مزوّد الذكاء الأونلاين (الرابط والمفتاح والنموذج) في إعدادات التطبيق أولاً."
+                    statusHint = msg
+                    resultText = msg
+                    return
+                }
                 val host = runCatching { java.net.URI(cloudBaseUrl).host }.getOrNull().orEmpty().ifBlank { cloudBaseUrl }
                 pendingVisionApproval = PendingVisionApproval(
                     question = question,
@@ -670,7 +696,7 @@ class CircleToSearchOverlayService : Service() {
                     visionModel = resolvedVisionModel.ifBlank { "—" },
                     selectionId = currentSelectionId
                 )
-                statusHint = "أكّد إرسال القصاصة إلى $host (${resolvedVisionModel.ifBlank { "—" }})"
+                statusHint = "أكّد إرسال القصاصة إلى $host ($resolvedVisionModel)"
                 return
             }
             CircleVisionDecision.ALLOW_LOCAL,
@@ -685,18 +711,28 @@ class CircleToSearchOverlayService : Service() {
             try {
                 val profile = container.refreshHardwareProfile()
                 val supportsVision = cropFile == null ||
-                    (mode == PreferredAiMode.CLOUD_OPENAI && container.orchestrator.supportsRoleVision(profile))
+                    (mode == PreferredAiMode.CLOUD_OPENAI && cloudReadyForVision && container.orchestrator.supportsRoleVision(profile))
                 if (!supportsVision) {
                     withContext(Dispatchers.Main) {
-                        statusHint = "لا يدعم النموذج الحالي الصور. اختر نموذجًا يدعم الصور، ثم اضغط على «شرح» مجددًا."
+                        val msg = "تحليل الصور يتطلب ضبط مزوّد ذكاء أونلاين يدعم الرؤية (مثل Gemini أو GPT-4o أو Qwen-VL) في إعدادات المحرك."
+                        statusHint = msg
+                        resultText = msg
                     }
                     return@launch
                 }
                 val prompt = buildString {
-                    append(if (cropFile != null) "اشرح ما يظهر في صورة الجزء المحدد من الشاشة."
-                    else if (selectionText.isNotBlank()) "اشرح النص المحدد من الشاشة بإيجاز." else "أجب عن السؤال بإيجاز.")
-                    if (selectionText.isNotBlank()) append("\nالنص المستخرج: ").append(selectionText)
-                    if (effectiveQuestion.isNotBlank()) append("\nسؤال المستخدم: ").append(effectiveQuestion)
+                    if (cropFile != null) {
+                        if (effectiveQuestion.isNotBlank()) {
+                            append(effectiveQuestion)
+                        } else {
+                            append("اشرح ما يظهر في صورة الجزء المحدد من الشاشة بوضوح وإيجاز.")
+                        }
+                    } else if (selectionText.isNotBlank()) {
+                        append("اشرح النص المحدد من الشاشة بإيجاز.\nالنص المستخرج: ").append(selectionText)
+                        if (effectiveQuestion.isNotBlank()) append("\nسؤال المستخدم: ").append(effectiveQuestion)
+                    } else {
+                        append(question.trim().ifBlank { "أجب عن السؤال بإيجاز." })
+                    }
                 }
                 val sb = StringBuilder()
                 var failure: String? = null
@@ -1074,94 +1110,22 @@ class CircleToSearchOverlayService : Service() {
                                         }
                                     }
 
-                                    OutlinedTextField(
-                                        value = editableQuery,
-                                        onValueChange = { editableQuery = it },
-                                        label = { Text("النص المحدّد أو سؤال تكتبه", style = MaterialTheme.typography.labelSmall) },
-                                        minLines = 1,
-                                        maxLines = 3,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-
-                                    val activeText = editableQuery.trim()
-                                    val completeSelection = sel?.combinedText.orEmpty()
-                                    Text("بحث بالنص", style = MaterialTheme.typography.titleSmall)
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Button(
-                                            modifier = Modifier.weight(1f),
-                                            enabled = activeText.isNotBlank(),
-                                            onClick = { openTextSearch(activeText, CircleSearchProvider.GOOGLE) }
-                                        ) { Text("Google") }
-                                        OutlinedButton(
-                                            modifier = Modifier.weight(1f),
-                                            enabled = activeText.isNotBlank(),
-                                            onClick = { openTextSearch(activeText, CircleSearchProvider.BING) }
-                                        ) { Text("Bing") }
-                                    }
-                                    if (croppedCircleFile != null) {
-                                        Text("بحث بالصورة", style = MaterialTheme.typography.titleSmall)
-                                        Text(
-                                            "المشاركة تمرّر الجزء الظاهر في المعاينة فقط.",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            googleImageTarget?.let { target ->
-                                                OutlinedButton(enabled = !isWorking, onClick = { shareSelectedCrop(target) }) {
-                                                    Text(if (target == GOOGLE_LENS_PACKAGE) "Google Lens" else "مشاركة مع Google")
-                                                }
-                                            }
-                                            OutlinedButton(enabled = !isWorking, onClick = { shareSelectedCrop() }) {
-                                                Text("مشاركة القصاصة")
-                                            }
-                                        }
-                                        if (googleImageTarget == null) Text(
-                                            "Google أو Lens غير متاح كمستقبِل للصورة هنا. اختر تطبيقًا من لوحة المشاركة.",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    Text("اسأل النموذج", style = MaterialTheme.typography.titleSmall)
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        FilledTonalButton(
-                                            modifier = Modifier.weight(1f),
-                                            enabled = !isCropping && !isWorking && croppedCircleFile != null,
-                                            onClick = { runAiExplainSelection(editableQuery, useImage = true) }
-                                        ) { Text("اسأل عن الصورة", style = MaterialTheme.typography.labelMedium) }
-                                        FilledTonalButton(
-                                            modifier = Modifier.weight(1f),
-                                            enabled = !isWorking && activeText.isNotBlank(),
-                                            onClick = { runAiExplainSelection(editableQuery, useImage = false) }
-                                        ) { Text("اسأل عن النص", style = MaterialTheme.typography.labelMedium) }
-                                    }
-                                    if (croppedCircleFile != null) {
-                                        Text(
-                                            "تحليل الصورة يرسل الجزء المقصوص المعروض فقط إلى مزوّد الرؤية السحابي.",
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            style = MaterialTheme.typography.labelSmall
-                                        )
-                                    }
                                     pendingVisionApproval?.let { approval ->
                                         Card(
                                             colors = CardDefaults.cardColors(
-                                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                                            )
+                                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                            ),
+                                            modifier = Modifier.fillMaxWidth()
                                         ) {
                                             Column(
-                                                modifier = Modifier.padding(10.dp),
+                                                modifier = Modifier.padding(12.dp),
                                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
                                                 Text(
-                                                    text = "إرسال القصاصة إلى ${approval.cloudHost} (${approval.visionModel})؟",
+                                                    text = "إرسال القصاصة المحددة مع سؤالك إلى ${approval.cloudHost} (${approval.visionModel})؟",
                                                     style = MaterialTheme.typography.labelMedium,
-                                                    fontWeight = FontWeight.SemiBold
+                                                    fontWeight = FontWeight.Bold
                                                 )
                                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                     Button(
@@ -1174,11 +1138,117 @@ class CircleToSearchOverlayService : Service() {
                                                                 confirmedApproval = approval
                                                             )
                                                         }
-                                                    ) { Text("تأكيد الإرسال") }
+                                                    ) { Text("تأكيد وإرسال الصورة") }
                                                     TextButton(
                                                         onClick = { pendingVisionApproval = null }
                                                     ) { Text("إلغاء") }
                                                 }
+                                            }
+                                        }
+                                    }
+
+                                    if (isWorking) {
+                                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                    }
+
+                                    if (resultText.isNotBlank()) {
+                                        Card(colors = CardDefaults.cardColors(
+                                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )) {
+                                            Text(
+                                                text = resultText,
+                                                style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
+                                                modifier = Modifier.padding(10.dp)
+                                            )
+                                        }
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        OutlinedTextField(
+                                            value = editableQuery,
+                                            onValueChange = { editableQuery = it },
+                                            label = {
+                                                Text(
+                                                    if (croppedCircleFile != null) "النص المحدّد أو اكتب سؤالك عن الصورة"
+                                                    else "النص المحدّد أو سؤال تكتبه",
+                                                    style = MaterialTheme.typography.labelSmall
+                                                )
+                                            },
+                                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                            keyboardActions = KeyboardActions(
+                                                onSend = {
+                                                    if (!isCropping && !isWorking) {
+                                                        runAiExplainSelection(editableQuery, useImage = croppedCircleFile != null)
+                                                    }
+                                                }
+                                            ),
+                                            minLines = 1,
+                                            maxLines = 3,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        FilledIconButton(
+                                            enabled = !isCropping && !isWorking && (croppedCircleFile != null || editableQuery.isNotBlank()),
+                                            onClick = {
+                                                runAiExplainSelection(editableQuery, useImage = croppedCircleFile != null)
+                                            }
+                                        ) {
+                                            Icon(
+                                                Icons.AutoMirrored.Filled.Send,
+                                                contentDescription = "إرسال مع الصورة"
+                                            )
+                                        }
+                                    }
+
+                                    val activeText = editableQuery.trim()
+                                    val completeSelection = sel?.combinedText.orEmpty()
+                                    Text("اسأل الذكاء الاصطناعي", style = MaterialTheme.typography.titleSmall)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Button(
+                                            modifier = Modifier.weight(1f),
+                                            enabled = !isCropping && !isWorking && croppedCircleFile != null,
+                                            onClick = { runAiExplainSelection(editableQuery, useImage = true) }
+                                        ) { Text("اسأل عن الصورة", style = MaterialTheme.typography.labelMedium) }
+                                        FilledTonalButton(
+                                            modifier = Modifier.weight(1f),
+                                            enabled = !isWorking && activeText.isNotBlank(),
+                                            onClick = { runAiExplainSelection(editableQuery, useImage = false) }
+                                        ) { Text("اسأل عن النص فقط", style = MaterialTheme.typography.labelMedium) }
+                                    }
+
+                                    Text("بحث بالنص", style = MaterialTheme.typography.titleSmall)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        OutlinedButton(
+                                            modifier = Modifier.weight(1f),
+                                            enabled = activeText.isNotBlank(),
+                                            onClick = { openTextSearch(activeText, CircleSearchProvider.GOOGLE) }
+                                        ) { Text("Google") }
+                                        OutlinedButton(
+                                            modifier = Modifier.weight(1f),
+                                            enabled = activeText.isNotBlank(),
+                                            onClick = { openTextSearch(activeText, CircleSearchProvider.BING) }
+                                        ) { Text("Bing") }
+                                    }
+                                    if (croppedCircleFile != null) {
+                                        Text("بحث ومشاركة الصورة", style = MaterialTheme.typography.titleSmall)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            googleImageTarget?.let { target ->
+                                                OutlinedButton(enabled = !isWorking, onClick = { shareSelectedCrop(target) }) {
+                                                    Text(if (target == GOOGLE_LENS_PACKAGE) "Google Lens" else "مشاركة مع Google")
+                                                }
+                                            }
+                                            OutlinedButton(enabled = !isWorking, onClick = { shareSelectedCrop() }) {
+                                                Text("مشاركة القصاصة")
                                             }
                                         }
                                     }
@@ -1197,23 +1267,6 @@ class CircleToSearchOverlayService : Service() {
                                             },
                                             label = { Text("نسخ النص كاملًا") }
                                         )
-                                    }
-
-                                    if (isWorking) {
-                                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                                    }
-
-                                    if (resultText.isNotBlank()) {
-                                        Card(colors = CardDefaults.cardColors(
-                                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )) {
-                                            Text(
-                                                text = resultText,
-                                                style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
-                                                modifier = Modifier.padding(10.dp)
-                                            )
-                                        }
                                     }
 
                                 }

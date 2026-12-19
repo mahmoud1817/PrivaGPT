@@ -116,7 +116,10 @@ internal fun HomeCenterScreen(
         if (voiceRunning || overlayRunning || liveSubRunning || callRunning || screenTransRunning || circleRunning) {
             Card(
                 shape = MaterialTheme.shapes.medium,
-                colors = CardDefaults.cardColors(containerColor = emerald.copy(alpha = 0.14f))
+                colors = CardDefaults.cardColors(
+                    containerColor = emerald.copy(alpha = 0.14f),
+                    contentColor = MaterialTheme.colorScheme.onSurface
+                )
             ) {
                 Row(
                     modifier = Modifier

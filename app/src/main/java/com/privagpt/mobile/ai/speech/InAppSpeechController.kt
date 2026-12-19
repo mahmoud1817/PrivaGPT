@@ -149,9 +149,14 @@ class InAppSpeechController(context: Context) {
             val stoppingRun = recognitionRun
             mainHandler.postDelayed({
                 if (recognitionRun == stoppingRun && speechLease != null) {
+                    val recovered = lastPartialCaptured.trim()
+                    val final = onFinalCb
                     finishSpeech()
+                    if (recovered.isNotEmpty()) {
+                        final?.invoke(recovered)
+                    }
                 }
-            }, 2_000L)
+            }, 800L)
             _isListening.value = false
             _rmsLevel.value = 0f
         }
@@ -331,7 +336,9 @@ class InAppSpeechController(context: Context) {
             val final = onFinalCb
             finishSpeech()
             if (recoveredPartial.isNotEmpty() &&
-                (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+                (error == SpeechRecognizer.ERROR_NO_MATCH ||
+                    error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
+                    error == SpeechRecognizer.ERROR_CLIENT)
             ) {
                 lastPartialCaptured = ""
                 _partialText.value = ""
@@ -469,12 +476,14 @@ class VoiceUiSessionState(
     val langTag: String,
     val onToggleLang: () -> Unit,
     val onToggleMic: () -> Unit,
-    val onStartMic: (langOverride: String?) -> Unit,
+    val onStartMic: (langOverride: String?, continuous: Boolean) -> Unit,
     val onStopMic: () -> Unit,
     val onCancelMic: () -> Unit,
     val onCaptureAndCancel: () -> String,
     val peekTranscript: () -> String
-)
+) {
+    fun onStartMic(langOverride: String? = null) = onStartMic(langOverride, false)
+}
 
 @Composable
 fun rememberInAppSpeechSession(
@@ -498,6 +507,7 @@ fun rememberInAppSpeechSession(
     val fallbackTicket = remember { PlatformSpeechResult(PrivacyFirewall.platformSpeech) }
     val permissionTicket = remember { PlatformSpeechResult(PrivacyFirewall.platformSpeech) }
     var permissionLang: String? by remember { mutableStateOf(null) }
+    var permissionContinuous by remember { mutableStateOf(false) }
     val fallbackPopupLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { res ->
@@ -509,7 +519,7 @@ fun rememberInAppSpeechSession(
         }
     }
 
-    fun launchWithCurrentLang(lease: PlatformSpeechGate.Lease?, overrideLang: String? = null) {
+    fun launchWithCurrentLang(lease: PlatformSpeechGate.Lease?, overrideLang: String? = null, continuous: Boolean = false) {
         val targetLang = overrideLang?.takeIf { it.isNotBlank() } ?: langTag
         if (!PrivacyFirewall.platformSpeech.allows(lease)) {
             controller.showBlockedByPrivacy()
@@ -519,7 +529,7 @@ fun rememberInAppSpeechSession(
             controller.startListening(
                 lease = lease,
                 langTag = targetLang,
-                continuous = false,
+                continuous = continuous,
                 onPartial = { latestOnPartial(it) },
                 onFinalResult = { latestOnFinal(it) }
             )
@@ -539,13 +549,15 @@ fun rememberInAppSpeechSession(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         val requestedLang = permissionLang
+        val requestedCont = permissionContinuous
         permissionLang = null
+        permissionContinuous = false
         permissionTicket.receive { lease ->
-            if (granted) launchWithCurrentLang(lease, requestedLang)
+            if (granted) launchWithCurrentLang(lease, requestedLang, requestedCont)
         }
     }
 
-    fun startOrRequestPermission(overrideLang: String? = null) {
+    fun startOrRequestPermission(overrideLang: String? = null, continuous: Boolean = false) {
         val lease = PrivacyFirewall.beginPlatformSpeech()
         if (lease == null) {
             controller.showBlockedByPrivacy()
@@ -556,11 +568,12 @@ fun rememberInAppSpeechSession(
             Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
         if (granted) {
-            launchWithCurrentLang(lease, overrideLang)
+            launchWithCurrentLang(lease, overrideLang, continuous)
         } else {
             runCatching {
                 permissionTicket.launch(lease) {
                     permissionLang = overrideLang
+                    permissionContinuous = continuous
                     micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
                 }
             }
@@ -597,12 +610,12 @@ fun rememberInAppSpeechSession(
         onToggleMic = {
             if (isListening) controller.stopListening() else startOrRequestPermission(null)
         },
-        onStartMic = { overrideLang ->
+        onStartMic = { overrideLang, continuous ->
             if (overrideLang != null) {
                 langTag = overrideLang
                 latestOnLangChanged(overrideLang)
             }
-            startOrRequestPermission(overrideLang)
+            startOrRequestPermission(overrideLang, continuous)
         },
         onStopMic = { controller.stopListening() },
         onCancelMic = { ignorePendingResults(); controller.cancelListening() },
