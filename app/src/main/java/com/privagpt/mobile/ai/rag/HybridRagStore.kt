@@ -9,7 +9,10 @@ import com.privagpt.mobile.data.db.RagSourcePartEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Locale
@@ -106,9 +109,30 @@ object RagMath {
 
     internal fun rankedFtsTokens(rawWords: List<String>, normalizedWords: List<String>): List<String> =
         (rawWords.take(6) + normalizedWords.take(6) +
-            normalizedWords.take(6).map(::stemToken))
+            normalizedWords.take(6).map(::stemToken) +
+            normalizedWords.take(6).map(::stemToken)
+                .filter { it.any { c -> c in '\u0600'..'\u06FF' } && !it.startsWith("ال") }
+                .map { "ال$it" })
             .filter { it.length <= 80 && (it.length >= 2 || asciiDigits(normalizeMultilingual(it))) && it.all(Char::isLetterOrDigit) }
             .distinct()
+            .take(16)
+
+    fun buildFtsSearchContent(text: String): String {
+        val words = lexicalWords(text)
+        if (words.isEmpty()) return ""
+        val out = LinkedHashSet<String>(words.size * 2)
+        val seq = StringBuilder(text.length + 32)
+        for (w in words) {
+            if (seq.isNotEmpty()) seq.append(' ')
+            seq.append(w)
+            val stem = stemToken(w)
+            if (stem != w && stem.length >= 2) out.add(stem)
+        }
+        for (stem in out) {
+            seq.append(' ').append(stem)
+        }
+        return seq.toString()
+    }
 
     internal fun asciiDigits(word: String): Boolean = word.isNotEmpty() && word.all { it in '0'..'9' }
 
@@ -273,7 +297,11 @@ object RagMath {
     }
 }
 
-class HybridRagStore(private val ragDao: RagDao) {
+class HybridRagStore(
+    private val ragDao: RagDao,
+    private val allowNativeEmbeddings: () -> Boolean = { deviceTotalRamMb() >= 4_000L }
+) {
+    private val embedMutex = Mutex()
 
     @Volatile
     private var embedModelLoadedPath: String? = null
@@ -281,10 +309,18 @@ class HybridRagStore(private val ragDao: RagDao) {
     val documentsFlow: Flow<List<RagDocumentEntity>> = ragDao.observeDocuments()
 
     suspend fun initOptionalEmbeddingModel(modelPath: String): Boolean = withContext(Dispatchers.IO) {
-        if (modelPath.isBlank()) return@withContext false
-        val ok = runCatching { LlamaBridge.initEmbedModel(modelPath) }.getOrDefault(false)
-        if (ok) embedModelLoadedPath = modelPath
-        ok
+        if (modelPath.isBlank() || !allowNativeEmbeddings()) return@withContext false
+        embedMutex.withLock {
+            val ok = runCatching { LlamaBridge.initEmbedModel(modelPath) }.getOrDefault(false)
+            if (ok) embedModelLoadedPath = modelPath
+            ok
+        }
+    }
+
+    suspend fun releaseOptionalEmbeddingModel() = withContext(Dispatchers.IO) {
+        embedMutex.withLock {
+            embedModelLoadedPath = null
+        }
     }
 
     suspend fun indexDocument(
@@ -329,7 +365,8 @@ class HybridRagStore(private val ragDao: RagDao) {
                 embeddingBytes = RagMath.floatsToBytes(vec),
                 tokenCount = chunk.split(Regex("\\s+")).size,
                 sourcePage = paragraph?.let { sourcePages?.get(it) },
-                sourceParagraphIndex = paragraph
+                sourceParagraphIndex = paragraph,
+                searchContent = RagMath.buildFtsSearchContent(chunk)
             )
         }
         ragDao.insertIndexedDocument(document, entities, source)
@@ -512,6 +549,7 @@ class HybridRagStore(private val ragDao: RagDao) {
             { group -> ragDao.sampleChunksInDocuments(group, sampleLimit) })
         val candidates = (fts.map { it.chunk } + initial).distinctBy { it.id }.take(candidateLimit)
         val titles = mutableMapOf<Long, String>()
+        val qNgramFallback by lazy { RagMath.computeNgramEmbedding(cleaned) }
         // An adjacent code such as ٧ cannot answer a query for ٠٠٧.
         val requestedCodes = RagMath.lexicalWords(cleaned).filter(RagMath::asciiDigits).toSet()
         val matches = candidates.filter { row ->
@@ -522,7 +560,11 @@ class HybridRagStore(private val ragDao: RagDao) {
             val vector = RagMath.bytesToFloats(row.embeddingBytes)
             val normalizedContent = RagMath.normalizeMultilingual(row.content)
             val docTitleStems = RagMath.lexicalWords(docTitle).map(RagMath::stemToken).toSet()
-            val vecSim = if (vector.size == qVec.size) RagMath.cosineSimilarity(qVec, vector) else 0.0
+            val vecSim = when {
+                vector.size == qVec.size -> RagMath.cosineSimilarity(qVec, vector)
+                vector.size == RagMath.DEFAULT_EMBED_DIM -> RagMath.cosineSimilarity(qNgramFallback, vector)
+                else -> RagMath.cosineSimilarity(qNgramFallback, RagMath.computeNgramEmbedding(row.content))
+            }
             val ftsBoost = if (row.id in lexicalRanks) 0.28 else 0.0
             val exactOverlap = if (stemmedTerms.isEmpty()) 0.0 else {
                 val contentStems = RagMath.lexicalWords(row.content).map(RagMath::stemToken).toSet()
@@ -571,13 +613,27 @@ class HybridRagStore(private val ragDao: RagDao) {
         ragDao.chunkCount()
     }
 
-    private fun embedString(text: String): FloatArray {
-        if (embedModelLoadedPath != null) {
-            val native = runCatching { LlamaBridge.embed(text) }.getOrNull()
-            if (native != null && native.isNotEmpty()) {
-                return RagMath.l2Normalize(native)
+    private suspend fun embedString(text: String): FloatArray {
+        val native = embedMutex.withLock {
+            if (embedModelLoadedPath != null) {
+                runCatching { LlamaBridge.embed(text) }.getOrNull()
+            } else {
+                null
             }
         }
+        if (native != null && native.isNotEmpty()) {
+            return RagMath.l2Normalize(native)
+        }
         return RagMath.computeNgramEmbedding(text)
+    }
+
+    companion object {
+        private fun deviceTotalRamMb(): Long = runCatching {
+            val line = File("/proc/meminfo").useLines { lines ->
+                lines.firstOrNull { it.startsWith("MemTotal:") }
+            } ?: return@runCatching 0L
+            val kb = Regex("\\d+").find(line)?.value?.toLongOrNull() ?: return@runCatching 0L
+            kb / 1024L
+        }.getOrDefault(0L)
     }
 }

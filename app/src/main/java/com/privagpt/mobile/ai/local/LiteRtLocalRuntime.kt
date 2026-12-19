@@ -28,6 +28,20 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
+internal class LiteRtHealthState {
+    @Volatile private var poisonCause: Throwable? = null
+
+    val isPoisoned: Boolean get() = poisonCause != null
+
+    fun markPoisoned(cause: Throwable) {
+        poisonCause = cause
+    }
+
+    fun checkLiteRtHealthy() {
+        poisonCause?.let { throw IllegalStateException("Restart PrivaGPT to recover the LiteRT-LM runtime safely.", it) }
+    }
+}
+
 /** Weights stay resident; each text request owns a fresh native conversation and its cache. */
 internal class LiteRtLocalRuntime(
     context: Context,
@@ -40,14 +54,14 @@ internal class LiteRtLocalRuntime(
     )
     private var loaded: Loaded? = null
     private var npuFailed = false
-    @Volatile private var poisonCause: Throwable? = null
+    internal val health = LiteRtHealthState()
     // Keep any live-but-uncertain SDK resources reachable until process exit; do not attempt JNI reuse.
     private var quarantinedEngine: Engine? = null
     private var quarantinedConversation: Conversation? = null
 
-    fun checkCanSwitchRuntime() {
-        poisonCause?.let { throw IllegalStateException("Restart PrivaGPT to recover the local AI runtime safely.", it) }
-    }
+    val isPoisoned: Boolean get() = health.isPoisoned
+
+    fun checkLiteRtHealthy() = health.checkLiteRtHealthy()
 
     /** Runs under LocalModelManager's background inference gate. Expects a real, readable file path. */
     suspend fun load(path: String, contextSize: Int, threads: Int, displayName: String) = gate.withLock {
@@ -55,7 +69,7 @@ internal class LiteRtLocalRuntime(
     }
 
     private suspend fun loadCpu(path: String, contextSize: Int, threads: Int, displayName: String) {
-        checkCanSwitchRuntime()
+        checkLiteRtHealthy()
         require(!path.startsWith("content:")) { "Import the LiteRT-LM model to readable local storage first." }
         val file = File(path)
         require(file.isFile && file.canRead()) { "LiteRT-LM model file is not readable." }
@@ -91,7 +105,7 @@ internal class LiteRtLocalRuntime(
                     candidate.close()
                 } catch (closeFailure: Throwable) {
                     quarantinedEngine = candidate
-                    poisonCause = closeFailure
+                    health.markPoisoned(closeFailure)
                     failure.addSuppressed(closeFailure)
                 }
             }
@@ -108,7 +122,7 @@ internal class LiteRtLocalRuntime(
     private inline fun <T> whileIdle(block: () -> T): T {
         check(gate.tryLock()) { "LiteRT-LM is still finishing a request." }
         return try {
-            checkCanSwitchRuntime()
+            checkLiteRtHealthy()
             block()
         } finally {
             gate.unlock()
@@ -121,7 +135,7 @@ internal class LiteRtLocalRuntime(
             previous.engine?.close()
             loaded = null
         } catch (failure: Throwable) {
-            poisonCause = failure
+            health.markPoisoned(failure)
             throw failure
         }
     }
@@ -134,7 +148,7 @@ internal class LiteRtLocalRuntime(
         localChatContext: LocalChatContext? = null,
     ): Flow<String> = flow {
         gate.withLock {
-            checkCanSwitchRuntime()
+            checkLiteRtHealthy()
             val selection = checkNotNull(loaded) { "Load a LiteRT-LM model before generating text." }
             require(userPrompt.isNotBlank()) { "The prompt is empty." }
             val npuWindow = minOf(selection.contextSize, LiteRtNpuPolicy.MAX_WINDOW)
@@ -167,7 +181,7 @@ internal class LiteRtLocalRuntime(
                 try {
                     loadCpu(selection.path, selection.contextSize, selection.threads, selection.displayName)
                 } catch (failure: Throwable) {
-                    if (poisonCause == null) loaded = selection.copy(engine = null)
+                    if (!isPoisoned) loaded = selection.copy(engine = null)
                     throw failure
                 }
             }
@@ -193,12 +207,12 @@ internal class LiteRtLocalRuntime(
             try {
                 collectConversation(conversation, prompt) { emit(it) }
             } finally {
-                if (poisonCause == null) {
+                if (!isPoisoned) {
                     try {
                         conversation.close()
                     } catch (failure: Throwable) {
                         quarantinedConversation = conversation
-                        poisonCause = failure
+                        health.markPoisoned(failure)
                         throw failure
                     }
                 }
@@ -239,14 +253,14 @@ internal class LiteRtLocalRuntime(
                         try {
                             conversation.cancelProcess()
                             // Never delete or reuse a conversation without its terminal callback.
-                            val drained = withTimeoutOrNull(5_000L) {
+                            val drained = withTimeoutOrNull(15_000L) {
                                 finished.await()
                                 true
                             } == true
                             check(drained) { "LiteRT-LM did not confirm cancellation in time." }
                         } catch (failure: Throwable) {
                             quarantinedConversation = conversation
-                            poisonCause = failure
+                            health.markPoisoned(failure)
                             throw failure
                         }
                     }

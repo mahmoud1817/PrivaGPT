@@ -78,15 +78,32 @@ internal object SubtitleInference {
         SubtitleBackend.LOCAL -> container.speechToTextEngine.transcribeLocal(wav, sourceCode, localModelPath)
         SubtitleBackend.API -> {
             val keys = container.keyStore
-            check(keys.apiKey.isNotBlank()) { "مفتاح الـAPI غير متاح." }
-            TranscriptCleaner.clean(container.cloudClient.transcribeWavAudio(
+            transcribeViaApiBackend(
+                cloudClient = container.cloudClient,
                 baseUrl = keys.apiBaseUrl,
                 apiKey = keys.apiKey,
-                wavFile = wav,
-                languageHint = sourceCode,
-                model = keys.apiModel
-            ).getOrThrow())
+                wav = wav,
+                sourceCode = sourceCode
+            )
         }
+    }
+
+    internal suspend fun transcribeViaApiBackend(
+        cloudClient: com.privagpt.mobile.ai.cloud.OpenAiCompatibleClient,
+        baseUrl: String,
+        apiKey: String,
+        wav: File,
+        sourceCode: String?
+    ): String {
+        check(apiKey.isNotBlank()) { "مفتاح الـAPI غير متاح." }
+        return TranscriptCleaner.clean(
+            cloudClient.transcribeWavAudio(
+                baseUrl = baseUrl,
+                apiKey = apiKey,
+                wavFile = wav,
+                languageHint = sourceCode
+            ).getOrThrow()
+        )
     }
 
     suspend fun translate(container: AppContainer, text: String, options: MediaSubtitleOptions): String {

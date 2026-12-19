@@ -29,6 +29,31 @@ class LocalChatContext internal constructor(internal val sections: List<Section>
     }
 }
 
+internal fun combineLocalAndOrdinaryContext(
+    localChatContext: LocalChatContext?,
+    ordinaryContext: String,
+    budget: Int,
+): String {
+    if (budget <= 0) return ""
+    val ordinary = ordinaryContext.trim()
+    if (localChatContext == null) return ordinary.take(budget)
+    if (ordinary.isEmpty()) return localChatContext.render(budget)
+
+    val privatePart = localChatContext.render((budget * 3) / 5)
+    if (privatePart.isEmpty()) return ordinary.take(budget)
+
+    val rem = (budget - privatePart.length - 2).coerceAtLeast(0)
+    val ordinaryPart = ordinary.take(rem)
+    val finalPrivate = if (ordinaryPart.length < rem) {
+        val expandedBudget = budget - ordinaryPart.length - if (ordinaryPart.isEmpty()) 0 else 2
+        val grown = localChatContext.render(expandedBudget)
+        if (grown.length >= privatePart.length) grown else privatePart
+    } else {
+        privatePart
+    }
+    return listOf(finalPrivate, ordinaryPart).filter(String::isNotEmpty).joinToString("\n\n")
+}
+
 /** GGUF adds normal recent turns after its independently budgeted private context. */
 internal fun ggufInputContext(
     ordinaryContext: String,
@@ -36,7 +61,7 @@ internal fun ggufInputContext(
     budget: Int,
     localChatContext: LocalChatContext? = null,
 ): String = buildString {
-    append(localChatContext?.render(budget) ?: ordinaryContext.trim().take(budget))
+    append(combineLocalAndOrdinaryContext(localChatContext, ordinaryContext, budget))
     val recent = history.takeLast(4).filter { it.content.isNotBlank() }
     if (recent.isNotEmpty()) {
         if (isNotEmpty()) append("\n\n")

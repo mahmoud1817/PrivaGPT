@@ -37,25 +37,25 @@ interface ToolDao {
 }
 
 internal const val RAG_FTS_RANK = """
-    CASE WHEN :phrase != '' AND instr(lower(candidate.content), :phrase) > 0 THEN 7 ELSE 0 END +
+    CASE WHEN :phrase != '' AND (instr(lower(candidate.content), :phrase) > 0 OR instr(candidate.searchContent, :phrase) > 0) THEN 7 ELSE 0 END +
     CASE WHEN substr(:alt1, 1, 2) = '*[' THEN
         CASE WHEN (' ' || candidate.content || ' ') GLOB :alt1 THEN 8 ELSE 0 END
-    WHEN :term1 != '' AND (instr(lower(candidate.content), :term1) > 0 OR (:alt1 != '' AND instr(lower(candidate.content), :alt1) > 0)) THEN 1 ELSE 0 END +
+    WHEN :term1 != '' AND (instr(lower(candidate.content), :term1) > 0 OR instr(candidate.searchContent, :term1) > 0 OR (:alt1 != '' AND (instr(lower(candidate.content), :alt1) > 0 OR instr(candidate.searchContent, :alt1) > 0))) THEN 1 ELSE 0 END +
     CASE WHEN substr(:alt2, 1, 2) = '*[' THEN
         CASE WHEN (' ' || candidate.content || ' ') GLOB :alt2 THEN 8 ELSE 0 END
-    WHEN :term2 != '' AND (instr(lower(candidate.content), :term2) > 0 OR (:alt2 != '' AND instr(lower(candidate.content), :alt2) > 0)) THEN 1 ELSE 0 END +
+    WHEN :term2 != '' AND (instr(lower(candidate.content), :term2) > 0 OR instr(candidate.searchContent, :term2) > 0 OR (:alt2 != '' AND (instr(lower(candidate.content), :alt2) > 0 OR instr(candidate.searchContent, :alt2) > 0))) THEN 1 ELSE 0 END +
     CASE WHEN substr(:alt3, 1, 2) = '*[' THEN
         CASE WHEN (' ' || candidate.content || ' ') GLOB :alt3 THEN 8 ELSE 0 END
-    WHEN :term3 != '' AND (instr(lower(candidate.content), :term3) > 0 OR (:alt3 != '' AND instr(lower(candidate.content), :alt3) > 0)) THEN 1 ELSE 0 END +
+    WHEN :term3 != '' AND (instr(lower(candidate.content), :term3) > 0 OR instr(candidate.searchContent, :term3) > 0 OR (:alt3 != '' AND (instr(lower(candidate.content), :alt3) > 0 OR instr(candidate.searchContent, :alt3) > 0))) THEN 1 ELSE 0 END +
     CASE WHEN substr(:alt4, 1, 2) = '*[' THEN
         CASE WHEN (' ' || candidate.content || ' ') GLOB :alt4 THEN 8 ELSE 0 END
-    WHEN :term4 != '' AND (instr(lower(candidate.content), :term4) > 0 OR (:alt4 != '' AND instr(lower(candidate.content), :alt4) > 0)) THEN 1 ELSE 0 END +
+    WHEN :term4 != '' AND (instr(lower(candidate.content), :term4) > 0 OR instr(candidate.searchContent, :term4) > 0 OR (:alt4 != '' AND (instr(lower(candidate.content), :alt4) > 0 OR instr(candidate.searchContent, :alt4) > 0))) THEN 1 ELSE 0 END +
     CASE WHEN substr(:alt5, 1, 2) = '*[' THEN
         CASE WHEN (' ' || candidate.content || ' ') GLOB :alt5 THEN 8 ELSE 0 END
-    WHEN :term5 != '' AND (instr(lower(candidate.content), :term5) > 0 OR (:alt5 != '' AND instr(lower(candidate.content), :alt5) > 0)) THEN 1 ELSE 0 END +
+    WHEN :term5 != '' AND (instr(lower(candidate.content), :term5) > 0 OR instr(candidate.searchContent, :term5) > 0 OR (:alt5 != '' AND (instr(lower(candidate.content), :alt5) > 0 OR instr(candidate.searchContent, :alt5) > 0))) THEN 1 ELSE 0 END +
     CASE WHEN substr(:alt6, 1, 2) = '*[' THEN
         CASE WHEN (' ' || candidate.content || ' ') GLOB :alt6 THEN 8 ELSE 0 END
-    WHEN :term6 != '' AND (instr(lower(candidate.content), :term6) > 0 OR (:alt6 != '' AND instr(lower(candidate.content), :alt6) > 0)) THEN 1 ELSE 0 END
+    WHEN :term6 != '' AND (instr(lower(candidate.content), :term6) > 0 OR instr(candidate.searchContent, :term6) > 0 OR (:alt6 != '' AND (instr(lower(candidate.content), :alt6) > 0 OR instr(candidate.searchContent, :alt6) > 0))) THEN 1 ELSE 0 END
 """
 
 data class RankedRagChunk(

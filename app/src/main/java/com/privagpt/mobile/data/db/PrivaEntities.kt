@@ -59,7 +59,8 @@ data class RagChunkEntity(
     @ColumnInfo(typeAffinity = ColumnInfo.BLOB) val embeddingBytes: ByteArray,
     val tokenCount: Int,
     val sourcePage: Int? = null,
-    val sourceParagraphIndex: Int? = null
+    val sourceParagraphIndex: Int? = null,
+    @ColumnInfo(defaultValue = "") val searchContent: String = ""
 )
 
 /** Small persisted pieces of source paragraphs, independent of bounded AI chunks. */
@@ -79,10 +80,14 @@ data class RagSourcePartEntity(
     val sourcePage: Int? = null
 )
 
-@Fts4(contentEntity = RagChunkEntity::class)
+@Fts4(
+    contentEntity = RagChunkEntity::class,
+    tokenizer = androidx.room.FtsOptions.TOKENIZER_UNICODE61
+)
 @Entity(tableName = "rag_chunks_fts")
 data class RagChunkFtsEntity(
-    val content: String
+    val content: String,
+    val searchContent: String
 )
 
 @Entity(tableName = "audit_logs")

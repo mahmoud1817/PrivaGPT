@@ -9,7 +9,7 @@ internal fun liteRtLooksAcceleratorOnly(fileName: String): Boolean = accelerator
 internal fun liteRtInput(contextBlock: String, userPrompt: String, window: Int, localChatContext: LocalChatContext? = null): String = buildString {
     // Context from files/screen is already scoped and marked upstream. Do not move it into a system message.
     val budget = (window / 2).coerceIn(256, 2400)
-    val context = localChatContext?.render(budget) ?: contextBlock.trim().take(budget)
+    val context = combineLocalAndOrdinaryContext(localChatContext, contextBlock, budget)
     if (context.isNotEmpty()) {
         append(context)
         append("\n\n")

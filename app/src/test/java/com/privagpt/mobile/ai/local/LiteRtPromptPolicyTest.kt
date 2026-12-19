@@ -32,4 +32,21 @@ class LiteRtPromptPolicyTest {
         assertTrue(liteRtLooksAcceleratorOnly("my_model-NPU.litertlm"))
         assertFalse(liteRtLooksAcceleratorOnly("gemma-4-E2B-it.litertlm"))
     }
+
+    @Test
+    fun liteRtInputPreservesOrdinaryContextAlongsideLocalChatContext() {
+        val local = LocalChatContext(
+            listOf(LocalChatContext.Section("Personal notes:", listOf("- \"Prefers concise Arabic\"")))
+        )
+        val ordinary = "TOOLS: open_settings, get_battery\nSCREEN: Settings"
+        val combined = liteRtInput(ordinary, "Check battery", 1024, local)
+        assertTrue(combined.contains("Personal notes:"))
+        assertTrue(combined.contains("TOOLS: open_settings, get_battery"))
+        assertTrue(combined.endsWith("Check battery"))
+
+        val emptyLocal = LocalChatContext(listOf(LocalChatContext.Section("Personal notes:", emptyList())))
+        val fallback = liteRtInput(ordinary, "Check battery", 1024, emptyLocal)
+        assertTrue(fallback.contains("TOOLS: open_settings, get_battery"))
+        assertTrue(fallback.endsWith("Check battery"))
+    }
 }

@@ -24,7 +24,7 @@ import com.privagpt.mobile.features.privacy.PrivacyEventEntity
         PrivacyEventEntity::class,
         PersonalMemoryFact::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = true
 )
 abstract class PrivaDatabase : RoomDatabase() {
@@ -119,6 +119,64 @@ abstract class PrivaDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6: Migration = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `rag_chunks` ADD COLUMN `searchContent` TEXT NOT NULL DEFAULT ''")
+                db.execSQL(
+                    """
+                    UPDATE `rag_chunks` SET `searchContent` = lower(
+                        replace(replace(replace(replace(replace(
+                        replace(replace(replace(replace(replace(
+                            `content`,
+                            char(1611), ''), char(1612), ''), char(1613), ''), char(1614), ''), char(1615), ''),
+                            char(1616), ''), char(1617), ''), char(1618), ''), char(1648), ''), char(1600), '')
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    UPDATE `rag_chunks` SET `searchContent` =
+                        replace(replace(replace(replace(replace(
+                        replace(replace(replace(replace(replace(
+                            `searchContent`,
+                            'أ', 'ا'), 'إ', 'ا'), 'آ', 'ا'), 'ة', 'ه'), 'ى', 'ي'),
+                            '،', ' '), '؛', ' '), '؟', ' '), '«', ' '), '»', ' ')
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    UPDATE `rag_chunks` SET `searchContent` =
+                        replace(replace(replace(replace(replace(
+                        replace(replace(replace(replace(replace(
+                            `searchContent`,
+                            '٠', '0'), '١', '1'), '٢', '2'), '٣', '3'), '٤', '4'),
+                            '٥', '5'), '٦', '6'), '٧', '7'), '٨', '8'), '٩', '9')
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    UPDATE `rag_chunks` SET `searchContent` =
+                        replace(replace(replace(replace(replace(
+                        replace(replace(replace(replace(replace(
+                            `searchContent`,
+                            '۰', '0'), '۱', '1'), '۲', '2'), '۳', '3'), '۴', '4'),
+                            '۵', '5'), '۶', '6'), '۷', '7'), '۸', '8'), '۹', '9')
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TRIGGER IF EXISTS room_fts_content_sync_rag_chunks_fts_BEFORE_UPDATE")
+                db.execSQL("DROP TRIGGER IF EXISTS room_fts_content_sync_rag_chunks_fts_BEFORE_DELETE")
+                db.execSQL("DROP TRIGGER IF EXISTS room_fts_content_sync_rag_chunks_fts_AFTER_UPDATE")
+                db.execSQL("DROP TRIGGER IF EXISTS room_fts_content_sync_rag_chunks_fts_AFTER_INSERT")
+                db.execSQL("DROP TABLE IF EXISTS `rag_chunks_fts`")
+                db.execSQL("CREATE VIRTUAL TABLE IF NOT EXISTS `rag_chunks_fts` USING FTS4(`content` TEXT NOT NULL, `searchContent` TEXT NOT NULL, tokenize=unicode61, content=`rag_chunks`)")
+                db.execSQL("CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_rag_chunks_fts_BEFORE_UPDATE BEFORE UPDATE ON `rag_chunks` BEGIN DELETE FROM `rag_chunks_fts` WHERE `docid`=OLD.`rowid`; END")
+                db.execSQL("CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_rag_chunks_fts_BEFORE_DELETE BEFORE DELETE ON `rag_chunks` BEGIN DELETE FROM `rag_chunks_fts` WHERE `docid`=OLD.`rowid`; END")
+                db.execSQL("CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_rag_chunks_fts_AFTER_UPDATE AFTER UPDATE ON `rag_chunks` BEGIN INSERT INTO `rag_chunks_fts`(`docid`, `content`, `searchContent`) VALUES (NEW.`rowid`, NEW.`content`, NEW.`searchContent`); END")
+                db.execSQL("CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_rag_chunks_fts_AFTER_INSERT AFTER INSERT ON `rag_chunks` BEGIN INSERT INTO `rag_chunks_fts`(`docid`, `content`, `searchContent`) VALUES (NEW.`rowid`, NEW.`content`, NEW.`searchContent`); END")
+                db.execSQL("INSERT INTO `rag_chunks_fts`(`rag_chunks_fts`) VALUES ('rebuild')")
+            }
+        }
+
         fun getInstance(context: Context): PrivaDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -126,7 +184,7 @@ abstract class PrivaDatabase : RoomDatabase() {
                     PrivaDatabase::class.java,
                     "privagpt_db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .enableMultiInstanceInvalidation()
                     .build()
                     .also { INSTANCE = it }

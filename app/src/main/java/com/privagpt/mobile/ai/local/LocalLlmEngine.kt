@@ -9,12 +9,19 @@ import com.privagpt.mobile.ai.common.StreamingReplyExtractor
 import com.privagpt.mobile.ai.common.ToolCallParser
 import com.privagpt.mobile.core.hardware.DeviceTier
 import com.privagpt.mobile.core.hardware.HardwareProfile
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.channels.trySendBlocking
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
@@ -59,6 +66,7 @@ class LocalLlmEngine(
     private val modelManager: LocalModelManager
 ) {
     private val generationGuard = NativeGenerationGuard()
+    private val activeGenerationToken = AtomicLong(0L)
 
     fun streamGenerate(
         modelPathOrUri: String,
@@ -177,9 +185,13 @@ class LocalLlmEngine(
             if (liteRt) useJsonGrammar = false
             // A SAF content URI may hide the filename. The loaded model label still identifies Qwen3.
             rawReplyFilter = LocalReplyFilter("$modelPathOrUri ${modelManager.state.value.loadedModelName}")
-            val token = generationGuard.begin()
-            myGenerationToken.set(token)
-            try {
+            runGuardedNativeGeneration(
+                generationGuard = generationGuard,
+                myGenerationToken = myGenerationToken,
+                activeGenerationToken = activeGenerationToken,
+                isLiteRt = liteRt,
+                onNativeCancel = { LlamaBridge.nativeCancelGenerate() }
+            ) {
                 if (resetContextBeforeRun) {
                     modelManager.resetSessionSynchronously()
                 }
@@ -212,9 +224,6 @@ class LocalLlmEngine(
                 if (doneSignal.compareAndSet(false, true)) {
                     emitCompleted()
                 }
-            } finally {
-                generationGuard.end(token)
-                myGenerationToken.compareAndSet(token, 0L)
             }
         }
 
@@ -224,8 +233,12 @@ class LocalLlmEngine(
         }
 
         awaitClose {
-            if (!liteRt) generationGuard.cancelIfOwner(myGenerationToken.getAndSet(0L)) {
-                runCatching { LlamaBridge.nativeCancelGenerate() }
+            if (!liteRt) {
+                val owned = myGenerationToken.getAndSet(0L)
+                activeGenerationToken.compareAndSet(owned, 0L)
+                generationGuard.cancelIfOwner(owned) {
+                    runCatching { LlamaBridge.nativeCancelGenerate() }
+                }
             }
         }
     }.flowOn(Dispatchers.IO)
@@ -233,7 +246,9 @@ class LocalLlmEngine(
     fun cancelGeneration() {
         // LiteRT stream cancellation is scoped to the collector's coroutine.
         if (modelManager.state.value.loadedFormat == LocalModelFormat.GGUF) {
-            runCatching { LlamaBridge.nativeCancelGenerate() }
+            generationGuard.cancelIfOwner(activeGenerationToken.getAndSet(0L)) {
+                runCatching { LlamaBridge.nativeCancelGenerate() }
+            }
         }
     }
 
@@ -309,6 +324,52 @@ class LocalLlmEngine(
     }
 }
 
+
+internal suspend fun runGuardedNativeGeneration(
+    generationGuard: NativeGenerationGuard,
+    myGenerationToken: AtomicLong,
+    activeGenerationToken: AtomicLong,
+    isLiteRt: Boolean,
+    onNativeCancel: () -> Unit,
+    block: suspend () -> Unit,
+) {
+    val ctx = currentCoroutineContext()
+    ctx.ensureActive()
+    val token = generationGuard.begin()
+    myGenerationToken.set(token)
+    activeGenerationToken.set(token)
+    val finished = AtomicBoolean(false)
+    val parentJob = ctx[Job]
+    val cancelWatcher = if (!isLiteRt && parentJob != null) {
+        CoroutineScope(parentJob).launch(
+            context = Dispatchers.Unconfined,
+            start = CoroutineStart.UNDISPATCHED
+        ) {
+            try {
+                awaitCancellation()
+            } finally {
+                if (!finished.get()) {
+                    val owned = myGenerationToken.getAndSet(0L)
+                    activeGenerationToken.compareAndSet(token, 0L)
+                    generationGuard.cancelIfOwner(owned) {
+                        runCatching { onNativeCancel() }
+                    }
+                }
+            }
+        }
+    } else {
+        null
+    }
+    try {
+        block()
+    } finally {
+        finished.set(true)
+        cancelWatcher?.cancel()
+        generationGuard.end(token)
+        myGenerationToken.compareAndSet(token, 0L)
+        activeGenerationToken.compareAndSet(token, 0L)
+    }
+}
 
 /** Keep local Qwen3 chat-template reasoning out of answers, even with split delimiters. */
 internal class LocalReplyFilter(modelPath: String) {

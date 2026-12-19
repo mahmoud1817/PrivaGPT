@@ -2,6 +2,8 @@ package com.privagpt.mobile.ai.speech
 
 import com.llamatik.library.platform.WhisperBridge
 import com.privagpt.mobile.ai.cloud.OpenAiCompatibleClient
+import com.privagpt.mobile.core.hardware.PreferredAiMode
+import com.privagpt.mobile.core.privacy.PrivacyFirewall
 import com.privagpt.mobile.core.security.SecureKeyStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -75,7 +77,11 @@ class SpeechToTextEngine(
                             ""
                         }
                     }
-                    keyStore.apiKey.isNotBlank() -> cloudClient.transcribeWavAudio(
+                    canUseCloudSpeech(
+                        activeAiMode = keyStore.activeAiMode,
+                        firewallBlocked = PrivacyFirewall.isBlocked(),
+                        apiKey = keyStore.apiKey
+                    ) -> cloudClient.transcribeWavAudio(
                         baseUrl = keyStore.apiBaseUrl,
                         apiKey = keyStore.apiKey,
                         wavFile = wav,
@@ -103,6 +109,39 @@ class SpeechToTextEngine(
         if (loadedWhisperPath != null) {
             runCatching { WhisperBridge.release() }
             loadedWhisperPath = null
+        }
+    }
+
+    companion object {
+        internal fun canUseCloudSpeech(
+            activeAiMode: PreferredAiMode,
+            firewallBlocked: Boolean,
+            apiKey: String
+        ): Boolean = activeAiMode != PreferredAiMode.LOCAL_GGUF && !firewallBlocked && apiKey.isNotBlank()
+
+        internal suspend fun transcribeCloudIfAllowed(
+            wav: File,
+            languageCode: String?,
+            activeAiMode: PreferredAiMode,
+            firewallBlocked: Boolean,
+            apiBaseUrl: String,
+            apiKey: String,
+            cloudClient: OpenAiCompatibleClient
+        ): String {
+            if (!canUseCloudSpeech(activeAiMode, firewallBlocked, apiKey)) return ""
+            val raw = try {
+                cloudClient.transcribeWavAudio(
+                    baseUrl = apiBaseUrl,
+                    apiKey = apiKey,
+                    wavFile = wav,
+                    languageHint = languageCode
+                ).getOrDefault("")
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                ""
+            }
+            return TranscriptCleaner.clean(raw)
         }
     }
 }

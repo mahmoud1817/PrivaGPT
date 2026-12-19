@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.os.ParcelFileDescriptor
 import androidx.documentfile.provider.DocumentFile
@@ -294,13 +295,13 @@ class LocalModelManager(
     ): Result<String> = modelMutex.withLock {
         withContext(Dispatchers.IO) {
             var newGgufInitialized = false
+            var newLiteRtInitialized = false
             runCatching {
                 // The system assistant uses :core only to forward requests to the main
                 // app UI. Never let a second process initialize another native runtime.
                 check(Application.getProcessName() == appContext.packageName) {
                     "Open PrivaGPT to use a local model."
                 }
-                liteRtRuntime.checkCanSwitchRuntime()
                 val target = modelPathOrUri.ifBlank { keyStore.selectedLocalModelPath }
                 if (target.isBlank()) {
                     error("No local model selected. Import a .gguf or .litertlm model in AI Engine.")
@@ -323,9 +324,11 @@ class LocalModelManager(
                     return@runCatching _state.value.loadedModelName
                 }
 
+                guardRuntimeFormatSwitch(info.format, liteRtRuntime.health)
                 unloadInternal("Switching model")
 
                 if (info.format == LocalModelFormat.LITERT_LM) {
+                    liteRtRuntime.checkLiteRtHealthy()
                     val start = System.currentTimeMillis()
                     val size = info.sizeBytes
                     val live = HardwareProfiler.profile(appContext)
@@ -337,6 +340,7 @@ class LocalModelManager(
                     val contextSize = keyStore.resolvedLocalContextSize(profile).coerceIn(512, 2048)
                     val threads = keyStore.resolvedLocalThreads(profile).coerceIn(1, profile.cpuCores)
                     liteRtRuntime.load(path, contextSize, threads, info.displayName)
+                    newLiteRtInitialized = true
                     val elapsed = System.currentTimeMillis() - start
                     _state.update {
                         it.copy(
@@ -490,6 +494,9 @@ class LocalModelManager(
                 if (newGgufInitialized && _state.value.loadedFormat != LocalModelFormat.GGUF) {
                     runCatching { LlamaBridge.shutdown() }.onFailure(err::addSuppressed)
                 }
+                if (newLiteRtInitialized && _state.value.loadedFormat != LocalModelFormat.LITERT_LM && !liteRtRuntime.isPoisoned) {
+                    runCatching { liteRtRuntime.unload() }.onFailure(err::addSuppressed)
+                }
                 if (_state.value.loadedModelPath == null) closeActiveSafFd()
                 _state.update {
                     it.copy(isLoading = false, statusNote = "Load failed: ${err.message}")
@@ -579,9 +586,8 @@ class LocalModelManager(
      * Resets the active llama.cpp KV session synchronously (must only be called inside withInferenceLock).
      */
     fun resetSessionSynchronously() {
-        liteRtRuntime.checkCanSwitchRuntime()
         when (_state.value.loadedFormat) {
-            LocalModelFormat.LITERT_LM -> liteRtRuntime.resetConversation()
+            LocalModelFormat.LITERT_LM -> if (!liteRtRuntime.isPoisoned) liteRtRuntime.resetConversation()
             LocalModelFormat.GGUF -> check(LlamaBridge.sessionReset()) { "Could not reset the local model context." }
             null -> Unit
         }
@@ -623,10 +629,15 @@ class LocalModelManager(
     private fun unloadInternal(reason: String, manual: Boolean = false): Boolean {
         idleUnloadJob?.cancel()
         if (_state.value.loadedModelPath != null && !activeGenerating.get()) {
-            liteRtRuntime.checkCanSwitchRuntime()
             when (_state.value.loadedFormat) {
-                LocalModelFormat.LITERT_LM -> liteRtRuntime.unload()
-                LocalModelFormat.GGUF -> LlamaBridge.shutdown()
+                LocalModelFormat.LITERT_LM -> if (!liteRtRuntime.isPoisoned) liteRtRuntime.unload()
+                LocalModelFormat.GGUF -> {
+                    LlamaBridge.shutdown()
+                    File(appContext.cacheDir, "gguf-saf")
+                        .listFiles()
+                        ?.filter { it.name.startsWith("saf-") && it.name.endsWith(".gguf") }
+                        ?.forEach { runCatching { it.delete() } }
+                }
                 null -> error("Unknown active local runtime; restart before loading another model.")
             }
             closeActiveSafFd()
@@ -722,8 +733,12 @@ class LocalModelManager(
 
     override fun onTrimMemory(level: Int) {
         if (activeGenerating.get()) return
-        // Never unload on TRIM_MEMORY_UI_HIDDEN (20) or normal backgrounding; keep model warm in RAM!
-        if (level < ComponentCallbacks2.TRIM_MEMORY_COMPLETE) return
+        val minLevel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            ComponentCallbacks2.TRIM_MEMORY_BACKGROUND // 40 (highest level dispatched on Android 14–16)
+        } else {
+            ComponentCallbacks2.TRIM_MEMORY_MODERATE // 60
+        }
+        if (level < minLevel) return
         val currentAvailMb = HardwareProfiler.profile(appContext).availRamMb
         if (currentAvailMb in 1..850) {
             scope.launch {
@@ -743,5 +758,11 @@ class LocalModelManager(
                 unloadModel("Critical Android onLowMemory (${currentAvailMb}MB free)")
             }
         }
+    }
+}
+
+internal fun guardRuntimeFormatSwitch(targetFormat: LocalModelFormat, liteRtHealth: LiteRtHealthState) {
+    if (targetFormat == LocalModelFormat.LITERT_LM) {
+        liteRtHealth.checkLiteRtHealthy()
     }
 }

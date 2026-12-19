@@ -3,18 +3,17 @@ import json
 import re
 import sqlite3
 import statistics
-
 import time
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[3]
-dao = (root / "app/src/main/java/com/privagpt/mobile/data/db/PrivaDao.kt").read_text()
+dao = (root / "app/src/main/java/com/privagpt/mobile/data/db/PrivaDao.kt").read_text(encoding="utf-8")
 rank = re.search(r'const val RAG_FTS_RANK = """(.*?)"""', dao, re.S)[1]
 queries = re.findall(r'(SELECT rag_chunks\.\*, ranked\.lexicalRank FROM \(.*?ORDER BY ranked\.lexicalRank DESC, rag_chunks\.id ASC)', dao, re.S)
 assert len(queries) == 2
 queries = [x.replace('""" + RAG_FTS_RANK + """', rank) for x in queries]
-schema_path = next((root / "app/schemas").glob("*/4.json"))
-entities = json.loads(schema_path.read_text())["database"]["entities"]
+schema_path = next((root / "app/schemas").glob("*/6.json"))
+entities = json.loads(schema_path.read_text(encoding="utf-8"))["database"]["entities"]
 old_where = """FROM rag_chunks JOIN rag_chunks_fts ON rag_chunks.id = rag_chunks_fts.rowid
 WHERE rag_chunks_fts MATCH :ftsQuery AND rag_chunks.docId IN (:docIds)
 ORDER BY rag_chunks.id ASC LIMIT :limit"""
@@ -22,7 +21,52 @@ values = dict(ftsQuery='"مدة*" OR "مده*" OR "الضمان*"', docIds=2, li
               term1="مدة", alt1="مده", term2="الضمان", alt2="")
 values.update({f"{k}{i}": "" for k in ("term", "alt") for i in range(3, 7)})
 
-def make_db(count, position, answer="مدة الضمان سبعة أشهر."):
+
+def normalize_multilingual(text: str) -> str:
+    out = []
+    for ch in text.lower().strip():
+        code = ord(ch)
+        if (0x064B <= code <= 0x065F) or code in (0x0670, 0x0640):
+            continue
+        elif ch in ("أ", "إ", "آ"):
+            out.append("ا")
+        elif ch == "ة":
+            out.append("ه")
+        elif ch == "ى":
+            out.append("ي")
+        elif "٠" <= ch <= "٩":
+            out.append(chr(ord("0") + (ord(ch) - ord("٠"))))
+        elif "۰" <= ch <= "۹":
+            out.append(chr(ord("0") + (ord(ch) - ord("۰"))))
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def stem_token(token: str) -> str:
+    if len(token) < 4 or not any("\u0600" <= c <= "\u06FF" for c in token):
+        return token
+    for prefix in ("وال", "بال", "كال", "فال", "ال", "لل"):
+        if token.startswith(prefix) and len(token) - len(prefix) >= 2:
+            return token[len(prefix):]
+    return token
+
+
+def build_fts_search_content(text: str) -> str:
+    words = re.findall(r"[^\W_]+", normalize_multilingual(text), re.UNICODE)
+    if not words:
+        return ""
+    stems = []
+    seen = set()
+    for w in words:
+        s = stem_token(w)
+        if s != w and len(s) >= 2 and s not in seen:
+            seen.add(s)
+            stems.append(s)
+    return " ".join(words + stems)
+
+
+def make_db(count, position, answer="مدة الضمان سبعة أشهر.", decoy_template="بند عام عن الضمان بلا تحديد. رقم {i}", populate_search_content=False):
     db = sqlite3.connect(":memory:")
     for table in ("rag_documents", "rag_chunks", "rag_chunks_fts"):
         spec = next(e for e in entities if e["tableName"] == table)
@@ -37,15 +81,20 @@ def make_db(count, position, answer="مدة الضمان سبعة أشهر."):
     for did, size in [(1, 70), (2, count)]:
         for i in range(size):
             body = "مدة الضمان تسعة أشهر." if did == 1 else (
-                answer if i == position else f"بند عام عن الضمان بلا تحديد. رقم {i}")
-            db.execute("INSERT INTO rag_chunks(docId,chunkIndex,content,embeddingBytes,tokenCount,sourcePage,sourceParagraphIndex) VALUES (?,?,?,zeroblob(512),5,?,?)",
-                       (did, i, body, i // 3 + 1, i))
+                answer if i == position else decoy_template.format(i=i))
+            sc = build_fts_search_content(body) if populate_search_content else ""
+            db.execute(
+                "INSERT INTO rag_chunks(docId,chunkIndex,content,embeddingBytes,tokenCount,sourcePage,sourceParagraphIndex,searchContent) "
+                "VALUES (?,?,?,zeroblob(512),5,?,?,?)",
+                (did, i, body, i // 3 + 1, i, sc),
+            )
     if db.execute("SELECT count(*) FROM rag_chunks_fts WHERE rag_chunks_fts MATCH ?", (values["ftsQuery"],)).fetchone()[0] == 0:
         db.execute("INSERT INTO rag_chunks_fts(rag_chunks_fts) VALUES ('rebuild')")
     db.row_factory = sqlite3.Row
     return db
 
-for size, position in [(41, 0),(41,20),(41,40),(2049,2048)]:
+
+for size, position in [(41, 0), (41, 20), (41, 40), (2049, 2048)]:
     db = make_db(size, position)
     old = db.execute("SELECT rag_chunks.* " + old_where, values).fetchall()
     new = db.execute(queries[1], values).fetchall()
@@ -55,12 +104,12 @@ for size, position in [(41, 0),(41,20),(41,40),(2049,2048)]:
     print(f"{size} chunks, answer {position+1}: baseline {'found' if position < 32 else 'excluded'}, ranked top 4 found with source")
     if size == 2049:
         old_sql = "SELECT rag_chunks.* " + old_where
-        for tag, sql in (("baseline",old_sql),("ranked",queries[1])):
-            times=[]
+        for tag, sql in (("baseline", old_sql), ("ranked", queries[1])):
+            times = []
             for _ in range(30):
-                t=time.perf_counter_ns()
+                t = time.perf_counter_ns()
                 db.execute(sql, values).fetchall()
-                times.append((time.perf_counter_ns()-t)/1e6)
+                times.append((time.perf_counter_ns() - t) / 1e6)
             print(f"host SQL {tag} p50 {statistics.median(times):.3f} ms (30 runs, 32 materialized vectors per run)")
     db.close()
 
@@ -107,7 +156,7 @@ for size, position in ((41, 0), (41, 20), (41, 40), (2049, 2048)):
             for _ in range(30):
                 t = time.perf_counter_ns()
                 db.execute(sql, values).fetchall()
-                times.append((time.perf_counter_ns()-t)/1e6)
+                times.append((time.perf_counter_ns() - t) / 1e6)
             print(f"host duplicate fixture {tag} p50 {statistics.median(times):.3f} ms")
     db.close()
 
@@ -144,3 +193,70 @@ hits = db.execute(queries[1], args).fetchall()
 assert hits[0]["content"] == "التذكرة ٧ ملغاة." and hits[0]["lexicalRank"] == 9
 print("PASS legacy FTS4 mixed-script codes, meaningful zeroes, nearby ids and scoped exclusions")
 db.close()
+
+# WO-03 Case 1: Arabic guillemets and punctuation tokenized via unicode61 behind 100 decoys.
+db = make_db(101, 100, "تغطي وثيقة «الضمان»، سبعة أشهر؟", decoy_template="بند عام عن الوثيقة بلا تفاصيل. رقم {i}", populate_search_content=False)
+punct_args = dict(
+    values,
+    ftsQuery='"الضمان*" OR "أشهر*"',
+    phrase="",
+    term1="الضمان",
+    alt1="ضمان",
+    term2="أشهر",
+    alt2="اشهر",
+)
+hits = db.execute(queries[1], punct_args).fetchall()
+assert hits and hits[0]["chunkIndex"] == 100 and hits[0]["docId"] == 2 and hits[0]["lexicalRank"] == 2, [dict(r) for r in hits[:3]]
+print("PASS WO-03 Arabic guillemets/punctuation («الضمان»، / أشهر؟) tokenized via unicode61 behind 100 decoys")
+db.close()
+
+# WO-03 Case 2: Full Arabic tashkeel matched by unvocalized query "مدة الضمان" behind 100 decoys.
+db = make_db(101, 100, "مُدَّةُ الضَّمَانِ سَبْعَةُ أَشْهُرٍ.", populate_search_content=True)
+tashkeel_args = dict(
+    values,
+    ftsQuery='"مدة*" OR "مده*" OR "الضمان*" OR "ضمان*"',
+    phrase="مدة الضمان",
+    term1="مدة",
+    alt1="مده",
+    term2="الضمان",
+    alt2="ضمان",
+)
+hits = db.execute(queries[1], tashkeel_args).fetchall()
+assert hits and hits[0]["chunkIndex"] == 100 and hits[0]["docId"] == 2 and hits[0]["lexicalRank"] >= 2, [dict(r) for r in hits[:3]]
+print("PASS WO-03 full Arabic tashkeel matched by unvocalized query behind 100 decoys")
+db.close()
+
+# WO-03 Case 3: Hamza & taa-marbuta folding ("إعلان الصيانة" matched by "اعلان الصيانه") behind 100 decoys.
+db = make_db(101, 100, "إعلان الصيانة الدورية للجهاز.", decoy_template="بند عام عن الصيانة بلا تفاصيل. رقم {i}", populate_search_content=True)
+hamza_args = dict(
+    values,
+    ftsQuery='"اعلان*" OR "الاعلان*" OR "الصيانه*" OR "صيانه*"',
+    phrase="اعلان الصيانه",
+    term1="اعلان",
+    alt1="",
+    term2="الصيانه",
+    alt2="صيانه",
+)
+hits = db.execute(queries[1], hamza_args).fetchall()
+assert hits and hits[0]["chunkIndex"] == 100 and hits[0]["docId"] == 2 and hits[0]["lexicalRank"] >= 9, [dict(r) for r in hits[:3]]
+print("PASS WO-03 Arabic hamza/taa-marbuta folding (إعلان الصيانة <- اعلان الصيانه) behind 100 decoys")
+db.close()
+
+# WO-03 Case 4: Bare noun query "ما مدة ضمان الجهاز؟" matching both "مدة بالضمان سبعة أشهر." and "مدة الضمان سبعة أشهر." behind 100 decoys.
+for doc_text in ("مدة بالضمان سبعة أشهر.", "مدة الضمان سبعة أشهر."):
+    db = make_db(101, 100, doc_text, decoy_template="بند عام عن الجهاز بلا تفاصيل. رقم {i}", populate_search_content=True)
+    bare_args = dict(
+        values,
+        ftsQuery='"مدة*" OR "مده*" OR "ضمان*" OR "الضمان*" OR "الجهاز*" OR "جهاز*"',
+        phrase="مدة ضمان الجهاز",
+        term1="مدة",
+        alt1="مده",
+        term2="ضمان",
+        alt2="",
+        term3="الجهاز",
+        alt3="جهاز",
+    )
+    hits = db.execute(queries[1], bare_args).fetchall()
+    assert hits and hits[0]["chunkIndex"] == 100 and hits[0]["docId"] == 2 and hits[0]["lexicalRank"] >= 2, (doc_text, [dict(r) for r in hits[:3]])
+    db.close()
+print("PASS WO-03 bare noun query matches both بالضمان and الضمان behind 100 decoys")
