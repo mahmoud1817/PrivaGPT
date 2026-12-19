@@ -296,7 +296,7 @@ class TranslationKeyboardService : InputMethodService() {
             setPadding(dp(4), dp(3), dp(4), dp(3))
             val top = row()
             addView(top)
-            layoutButton = key(top, "", 1.42f, true, dp(if (wide) 39 else 46), ::chooseTypingLanguage)
+            layoutButton = key(top, "", 1.42f, true, dp(if (wide) 39 else 46), onClick = ::chooseTypingLanguage)
             draftToggle = key(top, "", 1f, true, dp(if (wide) 39 else 46)) {
                 if (policy.translate) toggleDraft() else android.widget.Toast.makeText(
                     this@TranslationKeyboardService,
@@ -305,7 +305,7 @@ class TranslationKeyboardService : InputMethodService() {
                     android.widget.Toast.LENGTH_SHORT
                 ).show()
             }
-            key(top, "⌨", 0.55f, true, dp(if (wide) 39 else 46), ::systemPicker).contentDescription =
+            key(top, "⌨", 0.55f, true, dp(if (wide) 39 else 46), onClick = ::systemPicker).contentDescription =
                 tr("لوحات مفاتيح أندرويد", "Android keyboards")
 
             tools = LinearLayout(this@TranslationKeyboardService).apply {
@@ -315,8 +315,8 @@ class TranslationKeyboardService : InputMethodService() {
             addView(tools)
             val languages = row()
             tools.addView(languages)
-            sourceButton = key(languages, "", 1f, true, dp(40), ::chooseSource)
-            targetButton = key(languages, "", 1f, true, dp(40), ::chooseTarget)
+            sourceButton = key(languages, "", 1f, true, dp(40), onClick = ::chooseSource)
+            targetButton = key(languages, "", 1f, true, dp(40), onClick = ::chooseTarget)
             draftText = paragraph(15f, if (wide) 1 else 2).apply {
                 setOnLongClickListener {
                     pasteFromClipboardIntoDraft()
@@ -334,9 +334,9 @@ class TranslationKeyboardService : InputMethodService() {
             tools.addView(status)
             val actions = row()
             tools.addView(actions)
-            pasteButton = key(actions, tr("📋 لصق", "📋 Paste"), 0.85f, true, dp(40), ::pasteFromClipboardIntoDraft)
-            translateButton = key(actions, tr("ترجم", "Translate"), 1.05f, true, dp(40), ::translate)
-            insertButton = key(actions, tr("إدراج الترجمة", "Insert translation"), 1.35f, true, dp(40), ::insert)
+            pasteButton = key(actions, tr("📋 لصق", "📋 Paste"), 0.85f, true, dp(40), onClick = ::pasteFromClipboardIntoDraft)
+            translateButton = key(actions, tr("ترجم", "Translate"), 1.05f, true, dp(40), onClick = ::translate)
+            insertButton = key(actions, tr("إدراج الترجمة", "Insert translation"), 1.35f, true, dp(40), onClick = ::insert)
             clearButton = key(actions, tr("مسح", "Clear"), 0.68f, true, dp(40)) {
                 seededBeforeCursorChars = 0
                 editDraft { draft.clear() }
