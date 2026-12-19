@@ -135,7 +135,12 @@ class SuperToolActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
         if (handleDispatchTrampoline(intent)) return
-        activeToolState = resolveAuthorizedTool(this, intent)
+        val restoredId = savedInstanceState?.getString(STATE_ACTIVE_TOOL_ID)
+        activeToolState = if (!restoredId.isNullOrBlank()) {
+            SuperToolId.fromId(restoredId)
+        } else {
+            resolveAuthorizedTool(this, intent)
+        }
 
         setContent {
             PrivaGptTheme {
@@ -191,6 +196,11 @@ class SuperToolActivity : ComponentActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        activeToolState?.let { outState.putString(STATE_ACTIVE_TOOL_ID, it.id) }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -210,6 +220,7 @@ class SuperToolActivity : ComponentActivity() {
     }
 
     companion object {
+        private const val STATE_ACTIVE_TOOL_ID = "state_active_tool_id"
         const val EXTRA_OPEN_TOOL_ID = "extra_open_tool_id"
         const val EXTRA_DISPATCH_SHORTCUT = "extra_dispatch_shortcut"
         const val EXTRA_INTERNAL_AUTH = "extra_privagpt_internal_auth"

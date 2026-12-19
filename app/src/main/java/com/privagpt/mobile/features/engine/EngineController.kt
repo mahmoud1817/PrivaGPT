@@ -679,12 +679,14 @@ class EngineController(
             try {
                 val dir = File(app.filesDir, "whisper-models").apply { mkdirs() }
                 val target = File.createTempFile("whisper-", ".bin", dir).also { staged = it }
-                val limit = 650L * 1024L * 1024L
+                val limit = 1600L * 1024L * 1024L
                 val raw = app.contentResolver.openInputStream(uri) ?: error("Selected file is unreadable")
                 raw.buffered().use { input ->
                     val magic = ByteArray(4)
                     java.io.DataInputStream(input).readFully(magic)
-                    check(magic.contentEquals(byteArrayOf(0x6c, 0x6d, 0x67, 0x67))) { "Expected a whisper.cpp GGML .bin model" }
+                    check(com.privagpt.mobile.ai.speech.SpeechToTextEngine.isValidWhisperMagic(magic)) {
+                        "الملف ليس نموذج whisper.cpp GGML (.bin) صالحاً"
+                    }
                     target.outputStream().buffered().use { output ->
                         output.write(magic)
                         val buf = ByteArray(128 * 1024)
@@ -694,19 +696,23 @@ class EngineController(
                             val count = input.read(buf)
                             if (count < 0) break
                             total += count
-                            check(total <= limit) { "Model exceeds 650 MiB" }
+                            check(total <= limit) { "حجم النموذج يتجاوز 1.6 GiB" }
                             output.write(buf, 0, count)
                         }
-                        check(total >= 1024 * 1024) { "Model is incomplete" }
+                        check(total >= 1024 * 1024) { "ملف النموذج غير مكتمل" }
                     }
                 }
                 setWhisperModelPath(target.absolutePath)
                 staged = null
-                postFeedback(AppLocale.pick("تم اختيار Whisper محليًا. جرّب مقطعًا قصيرًا أولًا.", "Whisper selected on device. Start with a short clip to verify it."))
+                postFeedback(AppLocale.pick("تم استيراد نموذج Whisper محليًا بنجاح.", "Whisper model imported on device."))
             } catch (ce: CancellationException) {
                 throw ce
-            } catch (_: Exception) {
-                postFeedback(AppLocale.pick("تعذّر استيراد الملف. اختَر نموذج Whisper .bin كامل وتأكد من وجود مساحة.", "Import failed. Choose a complete Whisper .bin model and check available storage."))
+            } catch (e: Exception) {
+                val detail = e.message?.take(120).orEmpty()
+                postFeedback(AppLocale.pick(
+                    "تعذّر استيراد Whisper: ${detail.ifBlank { "اختَر نموذج .bin كامل وتأكد من المساحة." }}",
+                    "Whisper import failed: ${detail.ifBlank { "Choose a complete .bin model and check storage." }}"
+                ))
             } finally {
                 staged?.delete()
             }

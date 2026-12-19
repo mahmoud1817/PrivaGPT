@@ -8,6 +8,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
+import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
@@ -20,9 +21,9 @@ import kotlin.math.max
 
 /**
  * Hardware-friendly Android Bitmap processor for [PhotoStudioScreen]:
- * - Decodes arbitrary gallery images bounded to [maxDim] without OOM
- * - Applies ColorMatrix & mosaic redaction presets in <25ms on Dispatchers.Default
- * - Saves directly via MediaStore (scoped storage compliant on Android 10+)
+ * - Single-pass ImageDecoder (supports JPEG/PNG/WebP/HEIC/AVIF + auto EXIF orientation without double stream open)
+ * - Copies picked URIs into a cacheDir working file so Compose rememberSaveable restores after Activity recreation
+ * - Applies ColorMatrix, mosaic privacy blur/redaction, and EXIF-free export in <25ms on Dispatchers.Default
  */
 object BitmapStudioProcessor {
 
@@ -57,7 +58,6 @@ object BitmapStudioProcessor {
         canvas.drawText("Order #PRV-2026-8841 • Express Delivery", 44f, 215f, bodyText)
         canvas.drawText("Total Amount: 1,250.00 EGP (Paid)", 44f, 270f, bodyText)
 
-        // Sensitive middle band highlighted so Privacy Redact clearly shows effect
         val highlightBand = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(254, 240, 199)
         }
@@ -74,37 +74,106 @@ object BitmapStudioProcessor {
             textSize = 26f
         }
         canvas.drawText("Date: 2026-11-25 • Cairo Tech Hub", 44f, 490f, footerPaint)
-        canvas.drawText("Verified On-Device • Ready for Doc Scan / Export", 44f, 550f, footerPaint)
+        canvas.drawText("On-Device Privacy Redaction • Ready for Export", 44f, 550f, footerPaint)
         return bmp
     }
 
+    /** Copies any picked URI (even single-read SAF/photo-picker URIs) once into cacheDir for durable reload. */
+    fun copyUriToWorkingFile(context: Context, uri: Uri, maxBytes: Long = 35L * 1024L * 1024L): File? {
+        return runCatching {
+            val dir = File(context.cacheDir, "photostudio_work").apply { mkdirs() }
+            val outFile = File(dir, "picked_${System.currentTimeMillis()}.img")
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                outFile.outputStream().buffered().use { output ->
+                    val buf = ByteArray(64 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val read = input.read(buf)
+                        if (read < 0) break
+                        total += read
+                        if (total > maxBytes) {
+                            outFile.delete()
+                            return null
+                        }
+                        output.write(buf, 0, read)
+                    }
+                }
+            } ?: return null
+            outFile.takeIf { it.isFile && it.length() > 0L }
+        }.getOrNull()
+    }
+
+    /** Single-pass ImageDecoder decode from a cached working file (supports HEIC/AVIF/WebP/PNG/JPEG + EXIF). */
+    fun decodeWorkingFile(file: File, maxDim: Int = 1280): Bitmap? {
+        if (!file.isFile || file.length() <= 0L) return null
+        return runCatching {
+            val source = ImageDecoder.createSource(file)
+            decodeImageDecoderSource(source, maxDim)
+        }.getOrElse {
+            decodeFileFallback(file, maxDim)
+        }
+    }
+
+    /**
+     * Single-pass URI decoder using [ImageDecoder.createSource] so single-read URIs,
+     * HEIC/HEIF/AVIF photos, and EXIF rotation all work reliably on Android 10+.
+     */
     fun decodeDownsampledUri(context: Context, uri: Uri, maxDim: Int = 1280): Bitmap? {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        context.contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, bounds)
-        } ?: return null
+        val direct = runCatching {
+            val source = ImageDecoder.createSource(context.contentResolver, uri)
+            decodeImageDecoderSource(source, maxDim)
+        }.getOrNull()
+        if (direct != null) return direct
 
-        var sample = 1
-        val maxOrig = max(bounds.outWidth, bounds.outHeight)
-        while (maxOrig / (sample * 2) >= maxDim) {
-            sample *= 2
+        // Fallback: copy once to a temp file and decode safely without opening the content URI twice.
+        val temp = copyUriToWorkingFile(context, uri) ?: return null
+        return try {
+            decodeWorkingFile(temp, maxDim)
+        } finally {
+            temp.delete()
         }
-        val opts = BitmapFactory.Options().apply {
-            inSampleSize = sample
-            inPreferredConfig = Bitmap.Config.ARGB_8888
-        }
-        val decoded = context.contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, opts)
-        } ?: return null
+    }
 
-        val (targetW, targetH) = PhotoStudioEngine.calculateTargetDimensions(decoded.width, decoded.height, maxDim)
-        return if (targetW > 0 && targetH > 0 && (targetW != decoded.width || targetH != decoded.height)) {
-            Bitmap.createScaledBitmap(decoded, targetW, targetH, true).also {
-                if (it != decoded) decoded.recycle()
+    private fun decodeImageDecoderSource(source: ImageDecoder.Source, maxDim: Int): Bitmap {
+        return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            decoder.isMutableRequired = false
+            val size = info.size
+            if (size.width > 0 && size.height > 0) {
+                val (targetW, targetH) = PhotoStudioEngine.calculateTargetDimensions(
+                    size.width,
+                    size.height,
+                    maxDim
+                )
+                if (targetW > 0 && targetH > 0) {
+                    decoder.setTargetSize(targetW, targetH)
+                }
             }
-        } else {
-            decoded
         }
+    }
+
+    private fun decodeFileFallback(file: File, maxDim: Int): Bitmap? {
+        return runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            var sample = 1
+            val maxOrig = max(bounds.outWidth, bounds.outHeight)
+            while (maxOrig / (sample * 2) >= maxDim) sample *= 2
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val decoded = BitmapFactory.decodeFile(file.absolutePath, opts) ?: return null
+            val (targetW, targetH) = PhotoStudioEngine.calculateTargetDimensions(decoded.width, decoded.height, maxDim)
+            if (targetW > 0 && targetH > 0 && (targetW != decoded.width || targetH != decoded.height)) {
+                Bitmap.createScaledBitmap(decoded, targetW, targetH, true).also {
+                    if (it != decoded) decoded.recycle()
+                }
+            } else {
+                decoded
+            }
+        }.getOrNull()
     }
 
     fun applyPreset(
@@ -196,7 +265,7 @@ object BitmapStudioProcessor {
     }
 
     fun compressToJpegBytes(bitmap: Bitmap, quality: Int): ByteArray {
-        val clamped = quality.coerceIn(50, 95)
+        val clamped = quality.coerceIn(10, 95)
         return ByteArrayOutputStream().use { out ->
             bitmap.compress(Bitmap.CompressFormat.JPEG, clamped, out)
             out.toByteArray()

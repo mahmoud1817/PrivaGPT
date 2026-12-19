@@ -4,6 +4,9 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.widget.RemoteViews
+import com.privagpt.mobile.PRIVA_ASSISTANT_TAB
+import com.privagpt.mobile.PRIVA_CHAT_TAB
+import com.privagpt.mobile.PRIVA_FILES_TAB
 import com.privagpt.mobile.R
 import com.privagpt.mobile.features.assistanttrigger.ShortcutTargetAction
 import com.privagpt.mobile.features.superhub.SuperToolId
@@ -16,10 +19,10 @@ class PrivaCommandDeckWidgetProvider : AppWidgetProvider() {
                 context, views,
                 R.id.deck_title to R.string.widget_deck_title,
                 R.id.deck_circle to R.string.widget_deck_circle,
-                R.id.deck_subtitles to R.string.widget_deck_subtitles,
-                R.id.deck_translate to R.string.widget_deck_translate,
-                R.id.deck_call to R.string.widget_deck_call,
-                R.id.deck_qr to R.string.widget_deck_qr,
+                R.id.deck_subtitles to R.string.nav_chat,
+                R.id.deck_translate to R.string.nav_files,
+                R.id.deck_call to R.string.nav_assistant,
+                R.id.deck_qr to R.string.widget_brief_scan,
                 R.id.deck_hub to R.string.widget_deck_hub,
             )
             views.setOnClickPendingIntent(
@@ -28,23 +31,23 @@ class PrivaCommandDeckWidgetProvider : AppWidgetProvider() {
             )
             views.setOnClickPendingIntent(
                 R.id.deck_subtitles,
-                WidgetDataHelper.triggerShortcutPendingIntent(context, ShortcutTargetAction.LIVE_SUBTITLES, 712)
+                WidgetDataHelper.openMainTabPendingIntent(context, PRIVA_CHAT_TAB, 712)
             )
             views.setOnClickPendingIntent(
                 R.id.deck_translate,
-                WidgetDataHelper.triggerShortcutPendingIntent(context, ShortcutTargetAction.SCREEN_TRANSLATE, 713)
+                WidgetDataHelper.openMainTabPendingIntent(context, PRIVA_FILES_TAB, 713)
             )
             views.setOnClickPendingIntent(
                 R.id.deck_call,
-                WidgetDataHelper.openMainTabPendingIntent(context, 1, 714)
+                WidgetDataHelper.openMainTabPendingIntent(context, PRIVA_ASSISTANT_TAB, 714)
             )
             views.setOnClickPendingIntent(
                 R.id.deck_qr,
-                WidgetDataHelper.openToolPendingIntent(context, SuperToolId.QR_STUDIO, 715)
+                WidgetDataHelper.openToolPendingIntent(context, SuperToolId.APP_INSPECTOR, 715)
             )
             views.setOnClickPendingIntent(
                 R.id.deck_hub,
-                WidgetDataHelper.openToolPendingIntent(context, SuperToolId.ASSISTANT_SHORTCUTS, 716)
+                WidgetDataHelper.openToolPendingIntent(context, SuperToolId.WIDGETS_GALLERY, 716)
             )
             appWidgetManager.updateAppWidget(widgetId, views)
         }

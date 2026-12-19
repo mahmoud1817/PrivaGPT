@@ -1,14 +1,11 @@
 package com.privagpt.mobile.ui.screens
 
-import androidx.compose.material.icons.filled.Star
-import com.privagpt.mobile.ui.theme.featureIcon
-import com.privagpt.mobile.ui.theme.sectionIcon
 import android.content.Context
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -22,11 +19,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconToggleButton
@@ -47,10 +45,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import com.privagpt.mobile.R
 import com.privagpt.mobile.features.superhub.SuperToolCategory
@@ -58,9 +56,13 @@ import com.privagpt.mobile.features.superhub.UnifiedToolCatalog
 import com.privagpt.mobile.ui.PrivaViewModel
 import com.privagpt.mobile.ui.components.EmbeddedToolHost
 import com.privagpt.mobile.ui.components.launchToolEntry
+import com.privagpt.mobile.ui.theme.featureIcon
 import com.privagpt.mobile.ui.theme.isArabicUi
+import com.privagpt.mobile.ui.theme.sectionIcon
+import com.privagpt.mobile.ui.theme.themeAmber
 import com.privagpt.mobile.ui.theme.themeCardBorder
 import com.privagpt.mobile.ui.theme.themeCyan
+import com.privagpt.mobile.ui.theme.themeEmerald
 import com.privagpt.mobile.ui.theme.tr
 
 private const val UI_HUB_PREFS = "privagpt_ui_hub"
@@ -140,8 +142,9 @@ internal fun UnifiedToolsScreen(
         ).filter { selectedCategory == null || AssistantToolOrganization.section(it) == selectedCategory }
     }
     val sections = remember(filteredTools) { filteredTools.groupBy(AssistantToolOrganization::section) }
-    var expandedGroup by rememberSaveable { mutableStateOf<String?>(null) }
     val cyan = themeCyan()
+    val emerald = themeEmerald()
+    val amber = themeAmber()
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val columns = toolsGridColumnCount(
@@ -155,7 +158,22 @@ internal fun UnifiedToolsScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = emerald.copy(alpha = 0.14f),
+                        contentColor = emerald
+                    ) {
+                        Text(
+                            text = tr(
+                                "Developer Preview · مركز المساعد الذكي بالخصوصية أولاً",
+                                "Developer Preview · Privacy-First AI Assistant Hub"
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
                     Text(
                         stringResource(R.string.nav_assistant),
                         style = MaterialTheme.typography.headlineSmall,
@@ -163,8 +181,8 @@ internal fun UnifiedToolsScreen(
                     )
                     Text(
                         tr(
-                            "${filteredTools.size} من ${catalogPool.size} أداة",
-                            "${filteredTools.size} of ${catalogPool.size} tools"
+                            "${filteredTools.size} وحدات أساسية مدمجة",
+                            "${filteredTools.size} core integrated modules"
                         ),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -192,12 +210,17 @@ internal fun UnifiedToolsScreen(
                         onClick = { favoritesOnly = !favoritesOnly },
                         label = { Text(tr("المفضلة (${favSet.size})", "Favorites (${favSet.size})")) }
                     )
-                    FilterChip(selected = selectedCategory == null, onClick = { selectedCategory = null },
-                        label = { Text(tr("الكل", "All")) })
+                    FilterChip(
+                        selected = selectedCategory == null,
+                        onClick = { selectedCategory = null },
+                        label = { Text(tr("الكل", "All")) }
+                    )
                     AssistantToolSection.entries.forEach { cat ->
-                        FilterChip(selected = selectedCategory == cat,
+                        FilterChip(
+                            selected = selectedCategory == cat,
                             onClick = { selectedCategory = cat },
-                            label = { Text(tr(cat.ar, cat.en), maxLines = 1) })
+                            label = { Text(tr(cat.ar, cat.en), maxLines = 1) }
+                        )
                     }
                 }
             }
@@ -213,32 +236,30 @@ internal fun UnifiedToolsScreen(
             AssistantToolSection.entries.forEach { section ->
                 val entries = sections[section].orEmpty()
                 if (entries.isEmpty()) return@forEach
-                val filteredByUser = searchQuery.isNotBlank() || favoritesOnly || selectedCategory != null
-                val showRows = filteredByUser || expandedGroup == section.name
                 item(key = "catalog-section-${section.name}") {
-                    val headerContent: @Composable () -> Unit = {
-                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
                             Icon(sectionIcon(section.name), contentDescription = null, modifier = Modifier.size(20.dp), tint = cyan)
-                            Text(tr(section.ar, section.en), Modifier.weight(1f),
-                                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            Text(if (filteredByUser) "${entries.size}" else "${entries.size} ${if (showRows) "−" else "+"}")
+                            Text(
+                                tr(section.ar, section.en),
+                                Modifier.weight(1f),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text("${entries.size}", style = MaterialTheme.typography.labelLarge, color = cyan)
                         }
                     }
-                    if (filteredByUser) {
-                        Surface(shape = MaterialTheme.shapes.medium,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.fillMaxWidth(), content = headerContent)
-                    } else {
-                        Surface(onClick = { expandedGroup = section.name.takeUnless { showRows } },
-                            shape = MaterialTheme.shapes.medium,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.fillMaxWidth(), content = headerContent)
-                    }
                 }
-                if (showRows) items(entries.chunked(columns), key = { it.first().key }) { rowEntries ->
+                items(entries.chunked(columns), key = { it.first().key }) { rowEntries ->
                     Row(
                         modifier = Modifier.fillMaxWidth().then(
                             if (rowEntries.size > 1) Modifier.height(IntrinsicSize.Min) else Modifier
@@ -268,8 +289,12 @@ internal fun UnifiedToolsScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Icon(featureIcon(entry), contentDescription = null,
-                                            modifier = Modifier.size(24.dp), tint = cyan)
+                                        Icon(
+                                            featureIcon(entry),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(24.dp),
+                                            tint = cyan
+                                        )
                                         val favoriteLabel = tr(
                                             "تثبيت ${entry.title(isAr)} في المفضلة",
                                             "Favorite ${entry.title(isAr)}"
@@ -289,10 +314,27 @@ internal fun UnifiedToolsScreen(
                                                 shape = RoundedCornerShape(999.dp),
                                                 color = if (isFav) cyan.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant
                                             ) {
-                                                Icon(Icons.Default.Star, contentDescription = null,
+                                                Icon(
+                                                    Icons.Default.Star,
+                                                    contentDescription = null,
                                                     tint = if (isFav) cyan else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.padding(5.dp).size(17.dp))
+                                                    modifier = Modifier.padding(5.dp).size(17.dp)
+                                                )
                                             }
+                                        }
+                                    }
+                                    entry.previewBadge?.let { badge ->
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = amber.copy(alpha = 0.18f),
+                                            contentColor = amber
+                                        ) {
+                                            Text(
+                                                text = badge,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                            )
                                         }
                                     }
                                     Text(
@@ -310,10 +352,13 @@ internal fun UnifiedToolsScreen(
                                             onClick = { onOpenSetup(setup) },
                                             modifier = Modifier.size(48.dp)
                                         ) {
-                                            Icon(Icons.Filled.Settings, contentDescription = tr(
-                                                "إعدادات ${entry.title(isAr)}: ${setup.ar}",
-                                                "Set up ${entry.title(isAr)}: ${setup.en}"
-                                            ))
+                                            Icon(
+                                                Icons.Filled.Settings,
+                                                contentDescription = tr(
+                                                    "إعدادات ${entry.title(isAr)}: ${setup.ar}",
+                                                    "Set up ${entry.title(isAr)}: ${setup.en}"
+                                                )
+                                            )
                                         }
                                     }
                                 }

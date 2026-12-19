@@ -331,12 +331,14 @@ private fun SettingsOcrPanel(vm: PrivaViewModel, supported: Boolean) {
 
 @Composable
 private fun SettingsToolLinks(onOpenTool: (String) -> Unit) {
-    Text(tr("تفتح هذه الاختصارات الأدوات التي تتضمّن خيارات خاصة بها. تبقى اختيارات الجلسة، مثل مصدر الصوت، داخل الأداة.",
-        "Open the tools that have their own controls. Session choices such as the audio source stay in the tool."))
+    Text(tr("اختصارات سريعة للوحدات الأساسية في Developer Preview.",
+        "Quick shortcuts to core modules in Developer Preview."))
     listOf(
-        UnifiedToolCatalog.KEY_SCREEN_TRANSLATE,
-        UnifiedToolCatalog.KEY_LIVE_SUBTITLES, UnifiedToolCatalog.KEY_CALL_INTERPRETER,
-        UnifiedToolCatalog.KEY_AUTO_REPLY, SuperToolId.CIRCLE_TO_SEARCH.id
+        SuperToolId.CIRCLE_TO_SEARCH.id,
+        UnifiedToolCatalog.KEY_WHISPER_SRT_STUDIO,
+        UnifiedToolCatalog.KEY_OS_AGENT_CONSOLE,
+        UnifiedToolCatalog.KEY_PHOTO_STUDIO,
+        SuperToolId.APP_INSPECTOR.id
     ).forEach { key ->
         val tool = AssistantToolOrganization.find(key) ?: return@forEach
         OutlinedButton(onClick = { onOpenTool(key) }, modifier = Modifier.fillMaxWidth()) {

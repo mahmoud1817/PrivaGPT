@@ -116,8 +116,8 @@ fun EmbeddedToolHost(
         UnifiedToolCatalog.KEY_OS_AGENT_CONSOLE -> {
             Column(modifier = Modifier.fillMaxSize()) {
                 ToolTopBar(
-                    title = tr("وحدة تحكم الوكيل (OS Agent)", "OS Agent Console"),
-                    badge = tr("🦾 وحدة تحكم الوكيل", "🦾 OS Agent Console"),
+                    title = tr("الوكيل والتاسكر (Tasker & AI Agent)", "Tasker & AI Agent"),
+                    badge = tr("🦾 أتمتة", "🦾 Automation"),
                     onBack = onClose
                 )
                 FeatureLabScreen(vm = vm, onOpenFilesTab = onOpenFilesTab)

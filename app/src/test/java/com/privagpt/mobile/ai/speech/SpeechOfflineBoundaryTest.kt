@@ -222,4 +222,30 @@ class SpeechOfflineBoundaryTest {
             tempWhisper.delete()
         }
     }
+
+    @Test
+    fun whisperNativeErrorStringsThrowInsteadOfCorruptingSrtAndPcmPrepPadsShortClips() {
+        for (err in listOf(
+            "ERROR: Whisper not initialized",
+            "ERROR: WAV must be PCM16 mono 16kHz",
+            "ERROR: whisper_full failed",
+            """{"error":"whisper_full failed"}"""
+        )) {
+            val threw = runCatching { SpeechToTextEngine.validateNativeTranscript(err) }.isFailure
+            assertTrue("Must throw on native Whisper error '$err'", threw)
+        }
+        assertEquals("مرحبا بكم", SpeechToTextEngine.validateNativeTranscript("  مرحبا بكم  "))
+
+        val validWav = File.createTempFile("whisper-valid-", ".wav")
+        try {
+            val shortQuietClip = ShortArray(4_000) { idx -> if (idx % 2 == 0) 20 else -20 }
+            val prepared = com.privagpt.mobile.features.livesub.SubtitleFileEngine.prepareSamplesForWhisper(shortQuietClip)
+            assertTrue("Short quiet clip must not be dropped as silence", prepared != null)
+            assertEquals("Short clip must be padded to >= 1.0s (16000 samples)", 16_000, prepared!!.size)
+            com.privagpt.mobile.features.livesub.WavAudioUtil.writePcm16MonoWav(prepared, 16_000, validWav)
+            SpeechToTextEngine.validatePcm16Mono16kWav(validWav)
+        } finally {
+            validWav.delete()
+        }
+    }
 }

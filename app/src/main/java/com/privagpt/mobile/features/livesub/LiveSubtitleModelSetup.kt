@@ -56,18 +56,24 @@ internal fun liveSubtitleModelSetup(
     config: EngineConfigUiState,
     discovered: List<LocalModelInfo>,
     backend: SubtitleBackend,
-    translate: Boolean
+    translate: Boolean,
+    translationBackend: SubtitleBackend = backend
 ): LiveSubtitleModelSetup {
     val whisperPath = config.selectedWhisperPath.takeIf { it.isNotBlank() && File(it).isFile }.orEmpty()
     val translationPath = config.localRoleModels[ModelRole.TRANSLATION].orEmpty().ifBlank { config.selectedLocalModelPath }
     val translation = discovered.firstOrNull { it.pathOrUri == translationPath && ModelRole.TRANSLATION.acceptsLocalModel(it) }
-    val cloudHasKey = EndpointOriginPolicy.normalizeOrigin(config.baseUrl) in config.configuredOrigins
+    val cloudHasKey = EndpointOriginPolicy.normalizeOrigin(config.baseUrl) in config.configuredOrigins ||
+        com.privagpt.mobile.ai.provider.ProviderErrorClassifier.isLocalOrLanUrl(config.baseUrl)
     val cloudTranslation = config.cloudRoleModels[ModelRole.TRANSLATION].orEmpty().ifBlank { config.apiModel }
-    val ready = when (backend) {
-        SubtitleBackend.LOCAL -> whisperPath.isNotBlank() && (!translate || translation != null)
-        SubtitleBackend.API -> cloudHasKey && (!translate || cloudTranslation.isNotBlank())
+    val sttReady = when (backend) {
+        SubtitleBackend.LOCAL -> whisperPath.isNotBlank()
+        SubtitleBackend.API -> cloudHasKey
     }
-    return LiveSubtitleModelSetup(ready, whisperPath, translation, cloudHasKey, cloudTranslation)
+    val transReady = !translate || when (translationBackend) {
+        SubtitleBackend.LOCAL -> translation != null
+        SubtitleBackend.API -> cloudHasKey && cloudTranslation.isNotBlank()
+    }
+    return LiveSubtitleModelSetup(sttReady && transReady, whisperPath, translation, cloudHasKey, cloudTranslation)
 }
 
 private enum class ModelChoice { SPEECH, TRANSLATION }
@@ -79,13 +85,16 @@ internal fun LiveSubtitleModelCard(
     setup: LiveSubtitleModelSetup,
     backend: SubtitleBackend,
     translate: Boolean,
-    busy: Boolean
+    busy: Boolean,
+    translationBackend: SubtitleBackend = backend
 ) {
     val context = LocalContext.current
     val container = remember(context) { (context.applicationContext as PrivaGptApplication).container }
     val config by vm.engineConfig.collectAsState()
     val runtime by vm.localRuntimeState.collectAsState()
     val loadedWhisper by container.speechToTextEngine.loadedLocalModel.collectAsState()
+    val whisperLoading by container.speechToTextEngine.isLoadingModel.collectAsState()
+    val whisperLastError by container.speechToTextEngine.lastError.collectAsState()
     val scope = rememberCoroutineScope()
     var choice by remember { mutableStateOf<ModelChoice?>(null) }
     var jobRunning by remember { mutableStateOf(false) }
@@ -104,11 +113,11 @@ internal fun LiveSubtitleModelCard(
         note = ""
         scope.launch {
             try {
-                if (!block()) note = loadError
+                if (!block()) note = container.speechToTextEngine.lastError.value ?: loadError
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
-                note = loadError
+            } catch (e: Exception) {
+                note = e.message?.take(140) ?: container.speechToTextEngine.lastError.value ?: loadError
             } finally {
                 jobRunning = false
             }
@@ -156,18 +165,44 @@ internal fun LiveSubtitleModelCard(
 
     Card {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(tr("نماذج الترجمة الحية", "Subtitle model setup"), style = MaterialTheme.typography.titleMedium)
+            Text(tr("إعداد نماذج Whisper والترجمة", "Whisper & SRT translation models"), style = MaterialTheme.typography.titleMedium)
             if (busy) Text(
-                tr("أوقف الترجمة قبل تغيير النماذج.", "Stop subtitles before changing the models."),
+                tr("انتظر انتهاء التفريغ قبل تغيير النماذج.", "Wait for transcription to finish before changing models."),
                 style = MaterialTheme.typography.bodySmall
             )
-            if (backend == SubtitleBackend.API) {
+            if (backend == SubtitleBackend.LOCAL) {
+                val whisperName = setup.whisperPath.takeIf { it.isNotBlank() }?.let { File(it).name }
+                    ?.let { if (generatedWhisperFile.matches(it)) "Whisper (.bin)" else it }
+                SubtitleModelRow(
+                    title = tr("١. نموذج التفريغ الصوتي المحلي (Whisper .bin)", "1. Local Whisper speech model (.bin)"),
+                    modelName = whisperName,
+                    loaded = loadedWhisper != null && loadedWhisper == setup.whisperPath,
+                    choose = { choice = ModelChoice.SPEECH },
+                    reload = { prepare { container.speechToTextEngine.prepareLocal(setup.whisperPath) } },
+                    enabled = canEdit && !whisperLoading
+                )
+            }
+            if (translate && translationBackend == SubtitleBackend.LOCAL) {
+                val model = setup.translation
+                SubtitleModelRow(
+                    title = tr("٢. نموذج ترجمة SRT المحلي (GGUF / LiteRT)", "2. Local SRT translation model (GGUF / LiteRT)"),
+                    modelName = model?.let { "${it.formatBadge()} · ${it.displayName}" },
+                    loaded = model != null && runtime.loadedModelPath == model.pathOrUri,
+                    choose = { choice = ModelChoice.TRANSLATION },
+                    reload = {
+                        if (model != null) prepare {
+                            container.modelManager.ensureModelLoaded(model.pathOrUri, container.refreshHardwareProfile()).isSuccess
+                        }
+                    },
+                    enabled = canEdit && !runtime.isLoading
+                )
+            } else if (backend == SubtitleBackend.API || (translate && translationBackend == SubtitleBackend.API)) {
                 Text(
                     when {
-                        !setup.cloudHasKey -> tr("اضبط خدمة تدعم تحويل الصوت إلى كتابة.", "Set up an online provider that can turn speech into text.")
-                        translate && setup.cloudTranslation.isBlank() -> tr("اختَر نموذجًا سحابيًا لترجمة النص.", "Choose a cloud model to translate the text.")
-                        translate -> tr("نموذج الترجمة: ", "Translation model: ") + setup.cloudTranslation
-                        else -> tr("ستُرسل مقاطع الصوت للمزوّد المختار.", "Audio segments go to your configured provider.")
+                        !setup.cloudHasKey -> tr("اضبط مزوّد API (مثل Google AI Studio أو خادم LAN) لترجمة الـ SRT.", "Configure an API provider (Google AI Studio or LAN server) to translate SRT.")
+                        translate && setup.cloudTranslation.isBlank() -> tr("اختر معرّف نموذج في إعدادات المزوّد للترجمة.", "Select a Model ID in Provider settings for translation.")
+                        translate -> tr("محرك ترجمة SRT (API): ", "SRT Translation API model: ") + setup.cloudTranslation
+                        else -> tr("مزوّد API جاهز.", "API provider ready.")
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = if (setup.ready) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error
@@ -176,37 +211,11 @@ internal fun LiveSubtitleModelCard(
                     context.startActivity(Intent(context, MainActivity::class.java)
                         .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                         .putExtra(MainActivity.EXTRA_OPEN_MODELS, true))
-                }) { Text(tr("افتح إعدادات النماذج السحابية", "Open cloud model settings")) }
-            } else {
-                Text(tr("على الجهاز: نزّل ملفات النماذج مرة واحدة، ثم استخدمها دون اتصال.", "On this device: download the model files once, then use them offline."), style = MaterialTheme.typography.bodySmall)
-                val whisperName = setup.whisperPath.takeIf { it.isNotBlank() }?.let { File(it).name }
-                    ?.let { if (generatedWhisperFile.matches(it)) "Whisper" else it }
-                SubtitleModelRow(
-                    title = tr("١. تحويل الصوت لكتابة", "1. Turn speech into text"),
-                    modelName = whisperName,
-                    loaded = loadedWhisper != null && loadedWhisper == setup.whisperPath,
-                    choose = { choice = ModelChoice.SPEECH },
-                    reload = { prepare { container.speechToTextEngine.prepareLocal(setup.whisperPath) } },
-                    enabled = canEdit
-                )
-                if (translate) {
-                    val model = setup.translation
-                    SubtitleModelRow(
-                        title = tr("٢. ترجمة الكلام المكتوب", "2. Translate the written text"),
-                        modelName = model?.let { "${it.formatBadge()} · ${it.displayName}" },
-                        loaded = model != null && runtime.loadedModelPath == model.pathOrUri,
-                        choose = { choice = ModelChoice.TRANSLATION },
-                        reload = {
-                            if (model != null) prepare {
-                                container.modelManager.ensureModelLoaded(model.pathOrUri, container.refreshHardwareProfile()).isSuccess
-                            }
-                        },
-                        enabled = canEdit && !runtime.isLoading
-                    )
-                }
+                }) { Text(tr("فتح إعدادات المحرك والـ API", "Open AI Engine & API settings")) }
             }
-            if (jobRunning) Text(tr("جارٍ تجهيز الملف…", "Preparing the model file…"), style = MaterialTheme.typography.bodySmall)
-            if (note.isNotBlank()) Text(note, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            if (jobRunning || whisperLoading) Text(tr("جارٍ تحميل وتجهيز نموذج Whisper…", "Loading Whisper model…"), style = MaterialTheme.typography.bodySmall)
+            val errToShow = note.ifBlank { whisperLastError.orEmpty() }
+            if (errToShow.isNotBlank()) Text(errToShow, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
     }
 

@@ -4,6 +4,7 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.widget.RemoteViews
+import com.privagpt.mobile.PRIVA_ASSISTANT_TAB
 import com.privagpt.mobile.R
 import com.privagpt.mobile.features.superhub.SuperToolId
 
@@ -16,7 +17,7 @@ class PrivaDailyBriefWidgetProvider : AppWidgetProvider() {
                 context, views,
                 R.id.brief_title to R.string.widget_brief_title,
                 R.id.brief_open_scam to R.string.widget_brief_scan,
-                R.id.brief_open_macros to R.string.widget_brief_macros,
+                R.id.brief_open_macros to R.string.nav_assistant,
             )
             WidgetDataHelper.bindDescriptions(context, views, R.id.brief_refresh to R.string.widget_refresh_label)
             views.setTextViewText(R.id.brief_alerts_line, line1)
@@ -27,11 +28,11 @@ class PrivaDailyBriefWidgetProvider : AppWidgetProvider() {
             )
             views.setOnClickPendingIntent(
                 R.id.brief_open_scam,
-                WidgetDataHelper.openToolPendingIntent(context, SuperToolId.SCAM_SHIELD, 742)
+                WidgetDataHelper.openToolPendingIntent(context, SuperToolId.APP_INSPECTOR, 742)
             )
             views.setOnClickPendingIntent(
                 R.id.brief_open_macros,
-                WidgetDataHelper.openToolPendingIntent(context, SuperToolId.MACRO_ROUTINES, 743)
+                WidgetDataHelper.openMainTabPendingIntent(context, PRIVA_ASSISTANT_TAB, 743)
             )
             appWidgetManager.updateAppWidget(widgetId, views)
         }

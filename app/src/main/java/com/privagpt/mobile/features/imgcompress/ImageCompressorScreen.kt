@@ -10,7 +10,10 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -101,29 +104,42 @@ fun ImageCompressorScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    var workingFilePath by rememberSaveable { mutableStateOf<String?>(null) }
     var sourceBmp by remember { mutableStateOf(BitmapStudioProcessor.createSampleStudioBitmap()) }
-    var origBytesCount by remember { mutableLongStateOf(240_000L) }
-    var targetKb by remember { mutableIntStateOf(150) }
-    var maxEdgePx by remember { mutableIntStateOf(1400) }
+    var origBytesCount by rememberSaveable { mutableLongStateOf(240_000L) }
+    var targetKb by rememberSaveable { mutableIntStateOf(150) }
+    var maxEdgePx by rememberSaveable { mutableIntStateOf(1400) }
     var format by remember { mutableStateOf(CompressOutputFormat.JPEG) }
     var busy by remember { mutableStateOf(false) }
 
     var compressedBytes by remember { mutableStateOf<ByteArray?>(null) }
     var resultSummary by remember { mutableStateOf("اختر صورة أو اضغط النموذج الحالي للوصول للحجم المطلوب مع مسح بيانات EXIF.") }
 
-    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+    LaunchedEffect(workingFilePath) {
+        val path = workingFilePath ?: return@LaunchedEffect
+        val file = File(path)
+        if (file.isFile) {
+            val restored = withContext(Dispatchers.IO) { BitmapStudioProcessor.decodeWorkingFile(file, 2200) }
+            if (restored != null) {
+                sourceBmp = restored
+                origBytesCount = file.length().coerceAtLeast(1L)
+            }
+        }
+    }
+
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
             scope.launch {
                 val loaded = withContext(Dispatchers.IO) {
-                    val rawLen = runCatching {
-                        ctx.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length }
-                    }.getOrNull()?.takeIf { it > 0L } ?: 0L
-                    val bmp = BitmapStudioProcessor.decodeDownsampledUri(ctx, uri, 2200)
-                    rawLen to bmp
+                    val cached = BitmapStudioProcessor.copyUriToWorkingFile(ctx, uri)
+                    val bmp = if (cached != null) BitmapStudioProcessor.decodeWorkingFile(cached, 2200)
+                    else BitmapStudioProcessor.decodeDownsampledUri(ctx, uri, 2200)
+                    Triple(cached?.absolutePath, cached?.length() ?: 0L, bmp)
                 }
-                if (loaded.second != null) {
-                    sourceBmp = loaded.second!!
-                    origBytesCount = if (loaded.first > 0L) loaded.first else 320_000L
+                if (loaded.third != null) {
+                    workingFilePath = loaded.first
+                    sourceBmp = loaded.third!!
+                    origBytesCount = if (loaded.second > 0L) loaded.second else 320_000L
                     compressedBytes = null
                     resultSummary = "صورة جاهزة (${sourceBmp.width}×${sourceBmp.height} • ~${origBytesCount / 1024} KB)"
                 }
@@ -188,7 +204,10 @@ fun ImageCompressorScreen(onBack: () -> Unit) {
 
         Card(shape = RoundedCornerShape(16.dp)) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(modifier = Modifier.fillMaxWidth(), onClick = { imagePicker.launch("image/*") }) {
+                Button(
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                ) {
                     Text("🖼️ اختيار صورة من المعرض")
                 }
                 Image(

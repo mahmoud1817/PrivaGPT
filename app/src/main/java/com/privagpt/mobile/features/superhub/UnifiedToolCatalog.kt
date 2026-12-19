@@ -3,10 +3,8 @@ package com.privagpt.mobile.features.superhub
 import com.privagpt.mobile.ai.rag.RagMath
 
 /**
- * Unified Pure-JVM catalog combining all 51 features in PrivaGPT:
- * - 18 core Assistant & Agent capabilities ([ASSISTANT_TOOLS])
- * - 33 standalone everyday utilities ([UTILITY_TOOLS])
- * Supports instant bilingual search, Favorites management, and Recent tools tracking.
+ * Focused Developer Preview catalog exposing the 8 core consolidated modules
+ * of the Privacy-First AI Assistant Hub across 3 clean categories.
  */
 data class UnifiedToolEntry(
     val key: String,
@@ -18,7 +16,8 @@ data class UnifiedToolEntry(
     val keywords: String,
     val category: SuperToolCategory,
     val superToolId: SuperToolId? = null,
-    val isAssistantCapability: Boolean = false
+    val isAssistantCapability: Boolean = false,
+    val previewBadge: String? = null
 ) {
     internal val searchText by lazy {
         RagMath.normalizeMultilingual(
@@ -32,285 +31,146 @@ data class UnifiedToolEntry(
 
 enum class ToolCatalogSection(val titleAr: String, val titleEn: String) {
     PRIVACY_AI("قدرات PrivaGPT الأساسية", "Core Privacy AI"),
-    UTILITIES("أدوات إضافية", "Utilities Pack")
+    UTILITIES("أدوات الخصوصية والنظام", "Privacy & System Tools")
 }
 
 object UnifiedToolCatalog {
 
+    // Active consolidated keys (8 core Developer Preview modules)
+    const val KEY_PRIVA_KEYBOARD = "translation_keyboard_settings"
+    const val KEY_WHISPER_SRT_STUDIO = "flagship_live_subtitles"
+    const val KEY_PRIVATE_CALL = "in_app_voice_call"
+    const val KEY_OS_AGENT_CONSOLE = "flagship_os_agent_console"
+    const val KEY_PHOTO_STUDIO = "flagship_photo_studio"
+
+    // Legacy key constants kept for compile-time compatibility with internal routes/tests
     const val KEY_FLOATING_ASSISTANT = "floating_assistant_popup"
-    const val KEY_LIVE_SUBTITLES = "flagship_live_subtitles"
+    const val KEY_LIVE_SUBTITLES = KEY_WHISPER_SRT_STUDIO
     const val KEY_CALL_INTERPRETER = "flagship_call_interpreter"
     const val KEY_SCREEN_TRANSLATE = "flagship_screen_translate"
     const val KEY_MAGIC_PORTAL = "flagship_magic_portal"
     const val KEY_AUTO_REPLY = "flagship_auto_reply"
     const val KEY_SMART_NOTIFS = "flagship_smart_notifications"
-    const val KEY_PHOTO_STUDIO = "flagship_photo_studio"
     const val KEY_WEB_SEARCH = "flagship_web_search"
     const val KEY_SMART_NOTES = "flagship_smart_notes"
     const val KEY_WRITING_ASSISTANT = "flagship_writing_assistant"
-    const val KEY_OS_AGENT_CONSOLE = "flagship_os_agent_console"
 
     val DEFAULT_FAVORITE_KEYS = listOf(
-        SuperToolId.QR_STUDIO.id,
-        SuperToolId.DIRECT_CHAT.id,
-        SuperToolId.PDF_TOOLKIT.id,
-        SuperToolId.SCAM_SHIELD.id,
-        SuperToolId.PRAYER_HIJRI.id,
-        SuperToolId.IMAGE_COMPRESSOR.id
+        KEY_PRIVA_KEYBOARD,
+        SuperToolId.CIRCLE_TO_SEARCH.id,
+        KEY_WHISPER_SRT_STUDIO,
+        KEY_OS_AGENT_CONSOLE
     )
 
     val DEFAULT_ASSISTANT_FAVORITE_KEYS = listOf(
-        KEY_FLOATING_ASSISTANT,
+        KEY_PRIVA_KEYBOARD,
         SuperToolId.CIRCLE_TO_SEARCH.id,
-        KEY_SCREEN_TRANSLATE,
-        KEY_LIVE_SUBTITLES,
-        KEY_OS_AGENT_CONSOLE,
-        KEY_SMART_NOTES
+        KEY_WHISPER_SRT_STUDIO,
+        KEY_OS_AGENT_CONSOLE
     )
 
-    private val ASSISTANT_SUPER_TOOL_IDS = setOf(
-        SuperToolId.ASSISTANT_SHORTCUTS,
-        SuperToolId.CIRCLE_TO_SEARCH,
-        SuperToolId.WIDGETS_GALLERY,
-        SuperToolId.MACRO_ROUTINES,
-        SuperToolId.VOICE_MEMO,
-        SuperToolId.STUDY_FLASHCARDS,
-        SuperToolId.AUDIO_READER
-    )
-
-    private val CORE_FLAGSHIP_ENTRIES = listOf(
+    val ALL_TOOLS: List<UnifiedToolEntry> = listOf(
+        // 1) Priva Keyboard
         UnifiedToolEntry(
-            key = KEY_FLOATING_ASSISTANT,
-            emoji = "🤖",
-            titleAr = "المساعد العائم الذكي",
-            subtitleAr = "إظهار الزر العائم فوق التطبيقات أو إيقافه",
-            titleEn = "Floating AI Assistant",
-            subtitleEn = "Show or stop the floating assistant over other apps",
-            keywords = "assistant overlay floating bubble مساعد عائم فقاعة",
-            category = SuperToolCategory.ASSISTANT_AUTOMATION,
+            key = KEY_PRIVA_KEYBOARD,
+            emoji = "⌨️",
+            titleAr = "لوحة المفاتيح الذكية (Priva Keyboard)",
+            subtitleAr = "كتابة عربية وإنجليزية مع ترجمة، إعادة صياغة، وتلخيص مباشر في أي تطبيق",
+            titleEn = "Priva Keyboard",
+            subtitleEn = "Direct AR/EN typing with inline AI Translate, Rewrite & Summarize",
+            keywords = "keyboard ime translate rewrite summarize لوحة مفاتيح ترجمة إعادة صياغة تلخيص كتابة",
+            category = SuperToolCategory.SCREEN_CALLS,
             isAssistantCapability = true
         ),
+        // 2) Circle Search & Smart Portal
+        UnifiedToolEntry(
+            key = SuperToolId.CIRCLE_TO_SEARCH.id,
+            emoji = "⭕",
+            titleAr = "دائرة البحث والبوابة الذكية",
+            subtitleAr = "تحديد بصري فوق الشاشة + البوابة الذكية وشريط التحديد العائم (Floating Tooltip)",
+            titleEn = "Circle Search & Smart Portal",
+            subtitleEn = "On-screen lasso search combined with Smart Portal and instant Floating Tooltip",
+            keywords = "circle search smart portal magic portal tooltip floating overlay دائرة البحث البوابة الذكية شريط عائم",
+            category = SuperToolCategory.SCREEN_CALLS,
+            superToolId = SuperToolId.CIRCLE_TO_SEARCH,
+            isAssistantCapability = true
+        ),
+        // 3) Whisper SRT Studio
+        UnifiedToolEntry(
+            key = KEY_WHISPER_SRT_STUDIO,
+            emoji = "🎬",
+            titleAr = "استوديو ترجمة الملفات (Whisper SRT)",
+            subtitleAr = "تفريغ الصوت والفيديو محلياً بـ Whisper وتوليد وترجمة ملفات SRT عبر المحلي أو API",
+            titleEn = "Whisper SRT Studio",
+            subtitleEn = "Offline Whisper audio/video transcription with clean SRT export and Local/API translation",
+            keywords = "whisper srt studio subtitles transcribe video audio استوديو ترجمة ملفات تفريغ صوت فيديو",
+            category = SuperToolCategory.MEDIA_AUDIO,
+            isAssistantCapability = true
+        ),
+        // 4) Private Call — Preview
+        UnifiedToolEntry(
+            key = KEY_PRIVATE_CALL,
+            emoji = "☎️",
+            titleAr = "المكالمة الخاصة — معاينة (Private Call)",
+            subtitleAr = "مكالمة صوتية فردية مباشرة بين نسختين عبر WSS بدون خوادم طرف ثالث",
+            titleEn = "Private Call — Preview",
+            subtitleEn = "Direct peer-to-peer call between two app installs over WSS",
+            keywords = "private call webrtc wss voice preview experimental مكالمة خاصة اتصال معاينة تجريبي",
+            category = SuperToolCategory.SCREEN_CALLS,
+            isAssistantCapability = true,
+            previewBadge = "Preview / Experimental"
+        ),
+        // 5) Tasker & AI Agent
         UnifiedToolEntry(
             key = KEY_OS_AGENT_CONSOLE,
             emoji = "🦾",
-            titleAr = "وحدة تحكم الوكيل (OS Agent)",
-            subtitleAr = "نفّذ أوامر النظام والتطبيقات واستخدم Tool Studio",
-            titleEn = "OS Agent Console",
-            subtitleEn = "Run multi-step device automation and manage Tool Studio",
-            keywords = "agent console automation tool studio shizuku وكيل تحكم",
+            titleAr = "الوكيل والتاسكر (Tasker & AI Agent)",
+            subtitleAr = "سلاسل مهام متعددة الخطوات، روتين بضغطة واحدة، وجدولة الأتمتة",
+            titleEn = "Tasker & AI Agent",
+            subtitleEn = "Multi-step AI agent chains, one-tap routines, and automation scheduling",
+            keywords = "tasker agent automation workflow routine schedule وكيل تاسكر أتمتة مهام جدولة",
             category = SuperToolCategory.ASSISTANT_AUTOMATION,
             isAssistantCapability = true
         ),
-        UnifiedToolEntry(
-            key = KEY_LIVE_SUBTITLES,
-            emoji = "🎬",
-            titleAr = "الترجمة الفورية للميديا والصوت",
-            subtitleAr = "شريط ترجمة عائم للأفلام والفيديوهات والميكروفون",
-            titleEn = "Live Media & Mic Subtitles",
-            subtitleEn = "Floating real-time captions for video, audio, and mic",
-            keywords = "live subtitles caption whisper ترجمة صوت فيديو",
-            category = SuperToolCategory.MEDIA_AUDIO,
-            isAssistantCapability = true
-        ),
-        UnifiedToolEntry(
-            key = KEY_CALL_INTERPRETER,
-            emoji = "🌐",
-            titleAr = "مترجم المحادثة بالنوبتين",
-            subtitleAr = "تسجيل كل طرف باختياره وترجمة كلامه، بدون التقاط المكالمات",
-            titleEn = "Turn-by-turn Speech Interpreter",
-            subtitleEn = "Translate deliberate microphone turns without capturing phone calls",
-            keywords = "call interpreter voice translate مكالمات مترجم",
-            category = SuperToolCategory.SCREEN_CALLS,
-            isAssistantCapability = true
-        ),
-        UnifiedToolEntry(
-            key = KEY_SCREEN_TRANSLATE,
-            emoji = "🌍",
-            titleAr = "ترجمة الشاشة الفورية فوق التطبيقات",
-            subtitleAr = "ترجم أي شاشة أو تطبيق بضغطة زر",
-            titleEn = "Instant Screen Translation",
-            subtitleEn = "Translate text on any app screen with one tap",
-            keywords = "screen translate overlay ocr شاشة ترجمة",
-            category = SuperToolCategory.SCREEN_CALLS,
-            isAssistantCapability = true
-        ),
-        UnifiedToolEntry(
-            key = KEY_MAGIC_PORTAL,
-            emoji = "⚡",
-            titleAr = "البوابة الذكية (Smart Portal)",
-            subtitleAr = "إجراءات سريعة للنص المحدد أو المشترك فوق التطبيق الحالي",
-            titleEn = "Smart Portal",
-            subtitleEn = "Quick actions for selected or shared text over the current app",
-            keywords = "smart portal magic portal selected text share البوابة الذكية",
-            category = SuperToolCategory.SCREEN_CALLS,
-            isAssistantCapability = true
-        ),
-        UnifiedToolEntry(
-            key = KEY_AUTO_REPLY,
-            emoji = "📞",
-            titleAr = "الردود الآلية وملخص المكالمات",
-            subtitleAr = "قواعد الرد السريع وفرز الرسائل والمكالمات",
-            titleEn = "Auto-Reply & Call Digest",
-            subtitleEn = "Smart quick-reply rules and incoming message triage",
-            keywords = "auto reply call response ردود الية",
-            category = SuperToolCategory.SCREEN_CALLS,
-            isAssistantCapability = true
-        ),
-        UnifiedToolEntry(
-            key = KEY_SMART_NOTIFS,
-            emoji = "🔔",
-            titleAr = "ملخص الإشعارات الذكي ودرع الأولوية",
-            subtitleAr = "التقاط الإشعارات المهمة وتصفيتها وتلخيصها",
-            titleEn = "Smart Notifications Digest",
-            subtitleEn = "Capture, prioritize, and summarize important alerts",
-            keywords = "notifications digest priority تنبيهات اشعارات",
-            category = SuperToolCategory.SCREEN_CALLS,
-            isAssistantCapability = true
-        ),
+        // 6) Privacy Photo & Blur Studio
         UnifiedToolEntry(
             key = KEY_PHOTO_STUDIO,
             emoji = "🖼️",
-            titleAr = "استوديو تعديل الصور وطمس الخصوصية",
-            subtitleAr = "فلاتر، مسح المستندات، وطمس البيانات الحساسة",
-            titleEn = "Privacy Photo Studio",
-            subtitleEn = "Filters, document scan polish, and sensitive touch redaction",
-            keywords = "photo studio redact blur scan صور تعديل طمس",
+            titleAr = "استوديو الخصوصية للصور",
+            subtitleAr = "طمس البيانات الحساسة باللمس ومعالجة وضغط الصور وحذف EXIF محلياً بالكامل",
+            titleEn = "Privacy Photo & Blur Studio",
+            subtitleEn = "Local touch pixelation/blur, target-KB compression, and EXIF stripping on device",
+            keywords = "privacy photo blur redact pixelate compress exif استوديو الخصوصية صور طمس ضغط",
             category = SuperToolCategory.MEDIA_AUDIO,
             isAssistantCapability = false
         ),
+        // 7) Permission Inspector
         UnifiedToolEntry(
-            key = KEY_WEB_SEARCH,
-            emoji = "🔎",
-            titleAr = "البحث الحي على الإنترنت مع التلخيص",
-            subtitleAr = "ابحث عن أحدث المعلومات ولخّص النتائج فوراً",
-            titleEn = "Live Web Search & Summary",
-            subtitleEn = "Fetch fresh web results and synthesize concise answers",
-            keywords = "web search browser internet بحث انترنت",
+            key = SuperToolId.APP_INSPECTOR.id,
+            emoji = "🔍",
+            titleAr = "فاحص الصلاحيات (Permission Inspector)",
+            subtitleAr = "مراجعة الصلاحيات الممنوحة فعلياً (GRANTED) وتقييم خطورة التطبيقات بدقة",
+            titleEn = "Permission Inspector",
+            subtitleEn = "Audit actually granted runtime permissions and calibrated privacy risk",
+            keywords = "permission inspector privacy audit granted apps فاحص الصلاحيات خصوصية تطبيقات أذونات",
+            category = SuperToolCategory.SECURITY_DEV,
+            superToolId = SuperToolId.APP_INSPECTOR,
+            isAssistantCapability = false
+        ),
+        // 8) Smart Widgets
+        UnifiedToolEntry(
+            key = SuperToolId.WIDGETS_GALLERY.id,
+            emoji = "🧩",
+            titleAr = "الويدجيتس والاختصارات (Smart Widgets)",
+            subtitleAr = "تثبيت أدوات مصغّرة واختصارات مباشرة للشاشة الرئيسية",
+            titleEn = "Smart Widgets",
+            subtitleEn = "Pin home-screen widgets and direct shortcuts for core assistant tasks",
+            keywords = "widgets shortcuts launcher home pin ويدجيتس اختصارات الشاشة الرئيسية",
             category = SuperToolCategory.ASSISTANT_AUTOMATION,
-            isAssistantCapability = true
-        ),
-        UnifiedToolEntry(
-            key = KEY_SMART_NOTES,
-            emoji = "📝",
-            titleAr = "الملاحظات الذكية والكتابة الإبداعية",
-            subtitleAr = "تلخيص وتحسين وتنظيم الملاحظات وإرسالها للملفات",
-            titleEn = "AI Smart Notes",
-            subtitleEn = "Summarize, polish, and organize notes into Files",
-            keywords = "smart notes organize summary ملاحظات ذكية",
-            category = SuperToolCategory.FILES_DOCS,
-            isAssistantCapability = true
-        ),
-        UnifiedToolEntry(
-            key = KEY_WRITING_ASSISTANT,
-            emoji = "✏️",
-            titleAr = "مساعد الكتابة والصياغة داخل أي تطبيق",
-            subtitleAr = "تدقيق، ترجمة، وتغيير نبرة أي نص محدد",
-            titleEn = "System Writing Assistant",
-            subtitleEn = "Proofread, translate, and adjust tone for selected text",
-            keywords = "writing assistant rewrite grammar صياغة تصحيح كتابة",
-            category = SuperToolCategory.FILES_DOCS,
-            isAssistantCapability = true
+            superToolId = SuperToolId.WIDGETS_GALLERY,
+            isAssistantCapability = false
         )
     )
-
-    private fun subtitleForSuperToolAr(tool: SuperToolId): String = when (tool) {
-        SuperToolId.ASSISTANT_SHORTCUTS -> "ضبط زر الـ AI وضغطتين الصوت ومساعد النظام"
-        SuperToolId.CIRCLE_TO_SEARCH -> "ارسم دائرة على أي جزء بالشاشة للبحث أو الترجمة"
-        SuperToolId.WIDGETS_GALLERY -> "تثبيت أدوات مصغّرة واختصارات للمهام اليومية على الشاشة الرئيسية"
-        SuperToolId.MACRO_ROUTINES -> "تشغيل سلسلة إجراءات يومية بلمسة واحدة"
-        SuperToolId.QR_STUDIO -> "إنشاء QR للواي فاي والروابط وبطاقات vCard"
-        SuperToolId.CLIPBOARD_VAULT -> "حفظ وتصنيف وتثبيت كل ما تنسخه تلقائياً"
-        SuperToolId.VOICE_MEMO -> "تسجيل صوتي وتفريغ نصي وتلخيص بالـ AI"
-        SuperToolId.PDF_TOOLKIT -> "تحويل نص أو صور لـ PDF وقراءة الصفحات"
-        SuperToolId.SCAM_SHIELD -> "فحص الروابط والرسائل المشبوهة واكتشاف التصيّد"
-        SuperToolId.EXPENSE_TRACKER -> "تسجيل المصاريف بالعربي وتقسيم فواتير المطاعم"
-        SuperToolId.SMART_CONVERTER -> "عملات، وحدات، مساحة، حرارة، وخصم + ضريبة"
-        SuperToolId.STUDY_FLASHCARDS -> "توليد بطاقات مذاكرة واختبارات MCQ من ملفاتك"
-        SuperToolId.APP_INSPECTOR -> "معرفة التطبيقات التي تطلب إذن الميكروفون أو الكاميرا أو الموقع"
-        SuperToolId.NETWORK_DIAG -> "قياس سرعة الاستجابة Ping والـ DNS لخوادم الذكاء"
-        SuperToolId.FOCUS_POMODORO -> "مؤقت بومودورو مع أصوات مطر وبحر ونغمات بتردد 40 هرتز دون اتصال"
-        SuperToolId.DIRECT_CHAT -> "افتح واتساب أو تيليجرام لأي رقم فوراً بدون حفظه"
-        SuperToolId.AUDIO_READER -> "استمع لأي مقال أو كتاب بتبديل نطق عربي/إنجليزي"
-        SuperToolId.DEV_SWISS_KNIFE -> "تنسيق JSON وفك JWT وHash وBase64 وRegex"
-        SuperToolId.ENCRYPTED_VAULT -> "احفظ مفاتيحك السرية بتشفير AES-256 بالعتاد"
-        SuperToolId.TASKS_PLANNER -> "نظم مهامك حسب مصفوفة أيزنهاور للأولوية"
-        SuperToolId.HABIT_TRACKER -> "تابع التزامك اليومي والسلسلة الأسبوعية لعاداتك"
-        SuperToolId.SCIENTIFIC_SOLVER -> "آلة علمية وحل معادلات الدرجة الثانية وأنظمة 2×2"
-        SuperToolId.GPA_CALCULATOR -> "احسب معدلك 4.0/5.0 والدرجة المطلوبة بالفاينل"
-        SuperToolId.LOAN_ZAKAT_CALC -> "حساب الأقساط الشهرية والادخار وزكاة المال والذهب"
-        SuperToolId.PRAYER_HIJRI -> "حساب فلكي دون اتصال للمواقيت واتجاه القبلة والهجري"
-        SuperToolId.WORLD_CLOCK -> "مقارنة التوقيت بين المدن لاختيار أفضل موعد اجتماع"
-        SuperToolId.IMAGE_COMPRESSOR -> "اضغط الصورة لحجم KB محدد مع إزالة بيانات EXIF"
-        SuperToolId.COLOR_STUDIO -> "استخرج ألوان الصور وافحص التباين WCAG AA/AAA"
-        SuperToolId.DOC_DIFF_CLEANER -> "قارن بين نصين سطراً بسطر ونظف التشكيل والتكرار"
-        SuperToolId.MARKDOWN_STUDIO -> "معاينة Markdown حية وتصدير كـ HTML أو PDF"
-        SuperToolId.ZIP_ARCHIVER -> "ضغط مستندات متعددة أو فحص محتوى ملفات ZIP بأمان"
-        SuperToolId.BATTERY_LAB -> "قياس تيار الشحن بالواط لحظياً وحالة البطارية"
-        SuperToolId.SENSOR_TOOLBOX -> "بوصلة رقمية وميزان استواء وحساس الإضاءة والقرب"
-        SuperToolId.SOUND_DECIBEL_METER -> "قياس ضوضاء المكان بالـ dB وطرد الماء 165Hz"
-        SuperToolId.API_HTTP_TESTER -> "إرسال طلبات GET/POST واستيراد أوامر cURL وتنسيقها"
-        SuperToolId.PASSWORD_AUDITOR -> "قياس قوة كلمة السر بالبت وتوليد عبارات قوية"
-        SuperToolId.CLIPBOARD_SANITIZER -> "إزالة روابط التتبع utm/fbclid وإخفاء الأرقام والإيميل"
-        SuperToolId.TEXT_CYPHER_CODEC -> "قفل الرسائل بكلمة سر AES-GCM أو مورس وHex"
-        SuperToolId.SPEED_READER_RSVP -> "قراءة سريعة بكلمة واحدة ونقطة ارتكاز حتى 800 كلمة/د"
-    }
-
-    private fun subtitleForSuperToolEn(tool: SuperToolId): String = when (tool) {
-        SuperToolId.ASSISTANT_SHORTCUTS -> "Configure system assistant role, hardware keys & quick tiles"
-        SuperToolId.CIRCLE_TO_SEARCH -> "Lasso any region on screen to search, copy, or translate"
-        SuperToolId.WIDGETS_GALLERY -> "Pin widgets and direct shortcuts for everyday tasks"
-        SuperToolId.MACRO_ROUTINES -> "Trigger daily multi-step workflows with one tap"
-        SuperToolId.QR_STUDIO -> "Create Wi-Fi, URL, and vCard QR codes offline"
-        SuperToolId.CLIPBOARD_VAULT -> "Auto-save, categorize, and pin copied text snippets"
-        SuperToolId.VOICE_MEMO -> "Record lectures, transcribe speech, and summarize with AI"
-        SuperToolId.PDF_TOOLKIT -> "Convert text or images to PDF and inspect pages"
-        SuperToolId.SCAM_SHIELD -> "Inspect suspicious URLs and messages for phishing"
-        SuperToolId.EXPENSE_TRACKER -> "Track expenses and split bills locally"
-        SuperToolId.SMART_CONVERTER -> "Currencies, units, area, temperature, discounts & tax"
-        SuperToolId.STUDY_FLASHCARDS -> "Generate study decks and MCQ quizzes from your files"
-        SuperToolId.APP_INSPECTOR -> "Audit apps requesting mic, camera, and location access"
-        SuperToolId.NETWORK_DIAG -> "Check Ping, DNS, and latency to AI endpoints"
-        SuperToolId.FOCUS_POMODORO -> "Pomodoro timer with offline rain, ocean & 40Hz audio"
-        SuperToolId.DIRECT_CHAT -> "Message any number on WhatsApp or Telegram without saving"
-        SuperToolId.AUDIO_READER -> "Listen to articles or books with bilingual AR/EN TTS"
-        SuperToolId.DEV_SWISS_KNIFE -> "Format JSON, decode JWT, Hash, Base64 & test Regex"
-        SuperToolId.ENCRYPTED_VAULT -> "Store secrets with hardware-backed AES-256 encryption"
-        SuperToolId.TASKS_PLANNER -> "Organize tasks with the Eisenhower priority matrix"
-        SuperToolId.HABIT_TRACKER -> "Track daily habits and weekly consistency streaks"
-        SuperToolId.SCIENTIFIC_SOLVER -> "Scientific calculator, quadratic & 2x2 equation solver"
-        SuperToolId.GPA_CALCULATOR -> "Compute 4.0/5.0 GPA and target final exam grades"
-        SuperToolId.LOAN_ZAKAT_CALC -> "Calculate installments, savings, and Zakat on wealth/gold"
-        SuperToolId.PRAYER_HIJRI -> "Offline astronomical prayer times, Qibla & Hijri calendar"
-        SuperToolId.WORLD_CLOCK -> "Compare city time zones and find ideal meeting hours"
-        SuperToolId.IMAGE_COMPRESSOR -> "Compress photos to target KB size and strip EXIF data"
-        SuperToolId.COLOR_STUDIO -> "Extract image palettes and verify WCAG contrast ratios"
-        SuperToolId.DOC_DIFF_CLEANER -> "Compare two texts line by line and clean formatting"
-        SuperToolId.MARKDOWN_STUDIO -> "Live Markdown preview with HTML and PDF export"
-        SuperToolId.ZIP_ARCHIVER -> "Create ZIP archives or inspect contents safely"
-        SuperToolId.BATTERY_LAB -> "Live charging wattage, voltage, temperature & health"
-        SuperToolId.SENSOR_TOOLBOX -> "Live digital compass, spirit level, light & proximity"
-        SuperToolId.SOUND_DECIBEL_METER -> "Ambient dB sound meter, tone generator & water eject"
-        SuperToolId.API_HTTP_TESTER -> "Send GET/POST HTTP requests and import cURL commands"
-        SuperToolId.PASSWORD_AUDITOR -> "Measure password bit entropy and generate passphrases"
-        SuperToolId.CLIPBOARD_SANITIZER -> "Strip utm/fbclid trackers and mask phone/email PII"
-        SuperToolId.TEXT_CYPHER_CODEC -> "Encrypt messages with AES-GCM, Morse, or Hex codecs"
-        SuperToolId.SPEED_READER_RSVP -> "Single-word RSVP speed reading up to 800 WPM"
-    }
-
-    val ALL_TOOLS: List<UnifiedToolEntry> = CORE_FLAGSHIP_ENTRIES + SuperToolId.entries.map { tool ->
-        UnifiedToolEntry(
-            key = tool.id,
-            emoji = tool.emoji,
-            titleAr = tool.titleAr,
-            subtitleAr = subtitleForSuperToolAr(tool),
-            titleEn = tool.titleEn,
-            subtitleEn = subtitleForSuperToolEn(tool),
-            keywords = "${tool.titleEn} ${tool.titleAr} ${tool.id.replace('_', ' ')}",
-            category = tool.category,
-            superToolId = tool,
-            isAssistantCapability = tool in ASSISTANT_SUPER_TOOL_IDS
-        )
-    }
 
     val ASSISTANT_TOOLS: List<UnifiedToolEntry> by lazy {
         ALL_TOOLS.filter { it.isAssistantCapability }
@@ -320,8 +180,6 @@ object UnifiedToolCatalog {
         ALL_TOOLS.filterNot { it.isAssistantCapability }
     }
 
-    // Presentation is separate from legacy Assistant/Utility membership and key order.
-    // Filter first; group only the visible results so counts and saved favorites stay consistent.
     fun displaySections(visibleEntries: List<UnifiedToolEntry>): Map<ToolCatalogSection, List<UnifiedToolEntry>> {
         val (core, utilities) = visibleEntries.partition { it.isAssistantCapability }
         return buildMap {

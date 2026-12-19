@@ -2,6 +2,7 @@ package com.privagpt.mobile.features.appinspector
 
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -22,7 +23,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -43,6 +43,7 @@ import com.privagpt.mobile.ui.theme.PrivaAmber
 import com.privagpt.mobile.ui.theme.PrivaCrimson
 import com.privagpt.mobile.ui.theme.PrivaCyan
 import com.privagpt.mobile.ui.theme.PrivaEmerald
+import com.privagpt.mobile.ui.theme.tr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -70,11 +71,20 @@ fun AppInspectorScreen(onBack: () -> Unit) {
                 val label = runCatching { pm.getApplicationLabel(appInfo).toString() }.getOrDefault(info.packageName)
                 val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
                 val perms = info.requestedPermissions?.toList().orEmpty()
+                val flags = info.requestedPermissionsFlags
+                val granted = buildList {
+                    perms.forEachIndexed { idx, perm ->
+                        val isGranted = flags != null && idx < flags.size &&
+                            (flags[idx] and PackageInfo.REQUESTED_PERMISSION_GRANTED) != 0
+                        if (isGranted) add(perm)
+                    }
+                }
                 AppInspectorEngine.scorePermissions(
                     packageName = info.packageName,
                     appLabel = label,
                     isSystemApp = isSystem,
-                    requestedPermissions = perms
+                    requestedPermissions = perms,
+                    grantedPermissions = granted
                 )
             }
         }
@@ -100,7 +110,7 @@ fun AppInspectorScreen(onBack: () -> Unit) {
             ToolBackButton(onBack = onBack)
             Surface(shape = RoundedCornerShape(999.dp), color = PrivaCyan.copy(alpha = 0.16f)) {
                 Text(
-                    "فاحص الخصوصية (${filtered.size})",
+                    tr("فاحص الصلاحيات (${filtered.size})", "Permission Inspector (${filtered.size})"),
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                     style = MaterialTheme.typography.labelMedium,
                     color = PrivaCyan,
@@ -109,12 +119,21 @@ fun AppInspectorScreen(onBack: () -> Unit) {
             }
         }
 
+        Text(
+            tr(
+                "التقييم واللون الأحمر مبنيان على الصلاحيات الممنوحة فعلياً (GRANTED) فقط — الصلاحيات المرفوضة لا ترفع الخطورة.",
+                "Risk score and red alerts are calibrated strictly on actually GRANTED permissions — denied requests do not raise risk."
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
         if (loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
 
         OutlinedTextField(
             value = search,
             onValueChange = { search = it },
-            label = { Text("ابحث باسم التطبيق أو الحزمة (package)") },
+            label = { Text(tr("ابحث باسم التطبيق أو الحزمة (package)", "Search app name or package")) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
@@ -128,17 +147,17 @@ fun AppInspectorScreen(onBack: () -> Unit) {
             FilterChip(
                 selected = selectedTag == null && !highRiskOnly,
                 onClick = { selectedTag = null; highRiskOnly = false },
-                label = { Text("الكل") }
+                label = { Text(tr("الكل", "All")) }
             )
             FilterChip(
                 selected = highRiskOnly,
                 onClick = { highRiskOnly = !highRiskOnly },
-                label = { Text("🚨 عالي الخطورة فقط") }
+                label = { Text(tr("🚨 عالي الخطورة (70+)", "🚨 High Risk (70+)")) }
             )
             FilterChip(
                 selected = includeSystem,
                 onClick = { includeSystem = !includeSystem },
-                label = { Text("📱 تضمين النظام") }
+                label = { Text(tr("📱 تضمين النظام", "📱 Include System")) }
             )
             PrivacyCapTag.entries.forEach { tag ->
                 FilterChip(
@@ -185,13 +204,27 @@ fun AppInspectorScreen(onBack: () -> Unit) {
                         }
                     }
 
-                    if (app.tags.isNotEmpty()) {
+                    if (app.grantedTags.isNotEmpty()) {
                         Text(
-                            app.tags.joinToString(" • ") { it.labelAr },
-                            style = MaterialTheme.typography.bodySmall
+                            tr("ممنوحة فعلياً: ", "Granted: ") + app.grantedTags.joinToString(" • ") { it.labelAr },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = bandColor,
+                            fontWeight = FontWeight.Medium
                         )
                     } else {
-                        Text("لا يطلب صلاحيات مراقبة حساسة", style = MaterialTheme.typography.bodySmall, color = PrivaEmerald)
+                        Text(
+                            tr("لا توجد صلاحيات حساسة ممنوحة فعلياً ✓", "No sensitive permissions currently granted ✓"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = PrivaEmerald
+                        )
+                    }
+
+                    if (app.deniedTags.isNotEmpty()) {
+                        Text(
+                            tr("مطلوبة غير ممنوحة: ", "Not granted: ") + app.deniedTags.joinToString(" • ") { it.labelAr },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
 
                     Row(
@@ -199,7 +232,13 @@ fun AppInspectorScreen(onBack: () -> Unit) {
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("إجمالي الأذونات: ${app.totalRequestedPermissions}", style = MaterialTheme.typography.labelSmall)
+                        Text(
+                            tr(
+                                "الممنوحة: ${app.totalGrantedPermissions} من ${app.totalRequestedPermissions}",
+                                "Granted: ${app.totalGrantedPermissions} of ${app.totalRequestedPermissions}"
+                            ),
+                            style = MaterialTheme.typography.labelSmall
+                        )
                         Button(
                             onClick = {
                                 runCatching {
@@ -211,7 +250,7 @@ fun AppInspectorScreen(onBack: () -> Unit) {
                                     )
                                 }
                             }
-                        ) { Text("⚙️ مراجعة الصلاحيات") }
+                        ) { Text(tr("⚙️ مراجعة الصلاحيات", "⚙️ Manage")) }
                     }
                 }
             }

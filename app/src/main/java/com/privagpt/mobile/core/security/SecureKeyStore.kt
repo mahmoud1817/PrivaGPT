@@ -44,13 +44,17 @@ enum class ApiPreset(
     val displayName: String,
     val baseUrl: String
 ) {
-    OPENROUTER(
-        displayName = "OpenRouter",
-        baseUrl = "https://openrouter.ai/api/v1"
-    ),
     GEMINI_OPENAI(
-        displayName = "Gemini · Google AI Studio",
+        displayName = "Google AI Studio (Gemini)",
         baseUrl = GeminiStudioEndpoint.BASE_URL
+    ),
+    LOCAL_OLLAMA(
+        displayName = "Private Server / Ollama / LAN",
+        baseUrl = "http://127.0.0.1:11434/v1"
+    ),
+    OPENROUTER(
+        displayName = "OpenRouter / TokenRouter",
+        baseUrl = "https://openrouter.ai/api/v1"
     ),
     OPENAI(
         displayName = "OpenAI",
@@ -59,10 +63,6 @@ enum class ApiPreset(
     GROQ(
         displayName = "Groq (Fast + Whisper STT)",
         baseUrl = "https://api.groq.com/openai/v1"
-    ),
-    LOCAL_OLLAMA(
-        displayName = "Local Ollama / LAN",
-        baseUrl = "http://127.0.0.1:11434/v1"
     )
 }
 

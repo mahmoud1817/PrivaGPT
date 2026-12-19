@@ -658,7 +658,7 @@ internal fun AiEngineScreen(vm: PrivaViewModel, panel: EngineSettingsPanel = Eng
                         FilterChip(
                             selected = config.contextSize == 4096 && config.threads == 6,
                             onClick = { vm.updateLocalTuning(4096, 6, 0, 600) },
-                            label = { Text(tr("قوي (4K/6T)", "Flagship (4K/6T)")) }
+                            label = { Text(tr("قوي (4K/6T)", "High (4K/6T)")) }
                         )
                         FilterChip(
                             selected = config.contextSize == 4096 && config.threads >= 8,
@@ -726,6 +726,47 @@ internal fun AiEngineScreen(vm: PrivaViewModel, panel: EngineSettingsPanel = Eng
                             ) { Text(tr("ابدأ بمخزن مشفّر جديد", "Start a new encrypted store")) }
                         }
                     }
+                    Text(
+                        tr(
+                            "إعدادات مسبقة بضغطة واحدة (بروتوكول OpenAI-Compatible المرن):",
+                            "One-tap Quick Presets (OpenAI-Compatible Protocol):"
+                        ),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = cyan
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                            onClick = {
+                                vm.applyApiPreset(ApiPreset.GEMINI_OPENAI)
+                                baseUrlDraft = "${GeminiStudioEndpoint.BASE_URL}/"
+                            }
+                        ) {
+                            Text(
+                                tr("✨ Google AI Studio", "✨ Google AI Studio"),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        OutlinedButton(
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                            onClick = {
+                                vm.applyApiPreset(ApiPreset.LOCAL_OLLAMA)
+                                baseUrlDraft = ApiPreset.LOCAL_OLLAMA.baseUrl
+                            }
+                        ) {
+                            Text(
+                                tr("🏠 خادم خاص / LAN", "🏠 Private / LAN"),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -735,7 +776,14 @@ internal fun AiEngineScreen(vm: PrivaViewModel, panel: EngineSettingsPanel = Eng
                             val hasSavedOriginKey = EndpointOriginPolicy.normalizeOrigin(preset.baseUrl) in config.configuredOrigins
                             FilterChip(
                                 selected = isSelected,
-                                onClick = { vm.applyApiPreset(preset) },
+                                onClick = {
+                                    vm.applyApiPreset(preset)
+                                    baseUrlDraft = if (preset == ApiPreset.GEMINI_OPENAI) {
+                                        "${GeminiStudioEndpoint.BASE_URL}/"
+                                    } else {
+                                        preset.baseUrl
+                                    }
+                                },
                                 label = {
                                     Text(if (hasSavedOriginKey) "✓ ${preset.displayName}" else preset.displayName)
                                 }
@@ -743,14 +791,37 @@ internal fun AiEngineScreen(vm: PrivaViewModel, panel: EngineSettingsPanel = Eng
                         }
                     }
                     if (matchedPreset == ApiPreset.GEMINI_OPENAI) {
-                        Text(
-                            tr(
-                                "استخدم مفتاح Gemini من Google AI Studio. الطلبات تُرسل إلى جوجل مباشرة؛ الجزء /openai في الرابط يحدد صيغة التوافق فقط.",
-                                "Use your Google AI Studio Gemini key. Requests go directly to Google; /openai only identifies the compatible API format."
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = cyan.copy(alpha = 0.12f)
+                        ) {
+                            Text(
+                                tr(
+                                    "Google AI Studio (Gemini): الخطة المجانية وCredits مناسبة للاستخدام غير الحساس، بينما تبقى الملفات والبيانات الحساسة محلياً على جهازك أو على خادم خاص. يدعم البث الحي والرؤية (/v1beta/openai/).",
+                                    "Google AI Studio (Gemini): Free Tier & Credits are ideal for non-sensitive queries, while private files and sensitive data stay on-device or on your private server. Supports streaming & vision via /v1beta/openai/."
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    } else if (matchedPreset == ApiPreset.LOCAL_OLLAMA ||
+                        com.privagpt.mobile.ai.provider.ProviderErrorClassifier.isLocalOrLanUrl(baseUrlDraft)
+                    ) {
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = emerald.copy(alpha = 0.12f)
+                        ) {
+                            Text(
+                                tr(
+                                    "خادم خاص / شبكة محلية (Ollama / vLLM / LM Studio / TokenRouter): واجهة API مرنة متوافقة مع OpenAI دون الارتباط بشركة خارجية.",
+                                    "Private Server / LAN (Ollama / vLLM / LM Studio / TokenRouter): flexible OpenAI-compatible protocol with zero vendor lock-in."
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
                     }
                     OutlinedTextField(
                         value = baseUrlDraft,

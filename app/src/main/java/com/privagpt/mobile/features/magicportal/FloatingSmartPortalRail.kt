@@ -7,7 +7,6 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
@@ -17,23 +16,25 @@ import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.privagpt.mobile.core.perception.PrivacyRedactor
-import com.privagpt.mobile.core.privacy.PrivacyFirewall
 import com.privagpt.mobile.core.security.SecureKeyStore
 import com.privagpt.mobile.features.writing.ProcessTextActivity
+import com.privagpt.mobile.features.writing.WritingTransformAction
 import com.privagpt.mobile.ui.theme.AppLocale
 
 /**
- * Honor Magic Portal-inspired instant floating capsule rail using [WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY].
- * Appears directly over non-sensitive apps when the user selects text—eliminating the need to hunt inside
- * Android's "More (⋮)" overflow menu—while never stealing window/IME focus or reading password/sensitive fields.
+ * Instant Floating Tooltip capsule bar over selected text using [WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY].
+ * Bypasses Android's buried "⋮ More" overflow menu with one-tap pills:
+ * Translate • Rewrite • Summarize • Ask AI + Close,
+ * while strictly failing closed for protected/sensitive apps, password/sensitive views, and null/unknown packages.
  */
 object FloatingSmartPortalRail {
 
     private const val PREF_AUTO_RAIL = "smart_portal_auto_rail_enabled"
-    private const val AUTO_DISMISS_MS = 6_500L
+    private const val AUTO_DISMISS_MS = 7_500L
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var attachedView: View? = null
@@ -50,6 +51,20 @@ object FloatingSmartPortalRail {
             .putBoolean(PREF_AUTO_RAIL, enabled)
             .apply()
         if (!enabled) dismiss()
+    }
+
+    /** Fail-closed package gate: rejects null, empty, unknown, own app, SystemUI, and protected/banking apps. */
+    internal fun shouldAllowTooltipForPackage(
+        pkg: String?,
+        ownPackage: String,
+        customBlockedPackages: Set<String>
+    ): Boolean {
+        val clean = pkg?.trim().orEmpty()
+        if (clean.isEmpty()) return false
+        if (clean.equals("unknown", ignoreCase = true)) return false
+        if (clean == ownPackage || clean == "com.android.systemui" || clean == "android") return false
+        if (PrivacyRedactor.isSensitivePackage(clean, customBlockedPackages)) return false
+        return true
     }
 
     fun onAccessibilityEvent(
@@ -69,16 +84,19 @@ object FloatingSmartPortalRail {
             return
         }
 
-        val pkg = event.packageName?.toString()?.trim().orEmpty()
-        if (pkg.isEmpty() || pkg == service.packageName || pkg == "com.android.systemui" ||
-            PrivacyRedactor.isSensitivePackage(pkg, customBlockedPackages)
-        ) {
+        val eventPkg = event.packageName?.toString()
+        if (!shouldAllowTooltipForPackage(eventPkg, service.packageName, customBlockedPackages)) {
             dismiss()
             return
         }
 
         val source = runCatching { event.source }.getOrNull()
         try {
+            val nodePkg = source?.packageName?.toString()
+            if (nodePkg != null && !shouldAllowTooltipForPackage(nodePkg, service.packageName, customBlockedPackages)) {
+                dismiss()
+                return
+            }
             val selected = extractSafeSelectedText(event, source)
             if (selected.isNullOrBlank()) {
                 dismiss()
@@ -86,7 +104,7 @@ object FloatingSmartPortalRail {
             }
             val anchorY = computeAnchorTopPx(service, source)
             mainHandler.post {
-                showRail(service, selected, anchorY)
+                showTooltip(service, selected, anchorY)
             }
         } finally {
             @Suppress("DEPRECATION")
@@ -134,41 +152,51 @@ object FloatingSmartPortalRail {
         val rect = android.graphics.Rect()
         runCatching { node.getBoundsInScreen(rect) }
         if (rect.isEmpty) return defaultY
-        val above = rect.top - dp(context, 62)
+        val above = rect.top - dp(context, 64)
         return if (above >= dp(context, 48)) above
         else (rect.bottom + dp(context, 12)).coerceIn(dp(context, 48), (dm.heightPixels * 0.72f).toInt())
     }
 
-    private fun showRail(service: AccessibilityService, selectedText: String, yPx: Int) {
+    private fun launchQuickAction(service: AccessibilityService, selectedText: String, action: WritingTransformAction) {
+        runCatching {
+            service.startActivity(
+                Intent(service, ProcessTextActivity::class.java).apply {
+                    this.action = Intent.ACTION_PROCESS_TEXT
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_PROCESS_TEXT, selectedText)
+                    putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, false)
+                    putExtra(ProcessTextActivity.EXTRA_AUTO_ACTION, action.name)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                }
+            )
+        }
+    }
+
+    private fun showTooltip(service: AccessibilityService, selectedText: String, yPx: Int) {
         dismissInternal()
+        val analysis = MagicPortalEngine.analyze(selectedText)
+        if (analysis.isSensitive) return
+
         val wm = service.getSystemService(WindowManager::class.java) ?: return
         val isAr = AppLocale.isArabic(service)
-        val analysis = MagicPortalEngine.analyze(selectedText)
 
-        val container = LinearLayout(service).apply {
+        val row = LinearLayout(service).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            val padH = dp(service, 8)
-            val padV = dp(service, 6)
+            val padH = dp(service, 6)
+            val padV = dp(service, 5)
             setPadding(padH, padV, padH, padV)
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(service, 999).toFloat()
-                setColor(Color.parseColor("#F2101A2B"))
-                setStroke(dp(service, 1), Color.parseColor("#8810B981"))
-            }
-            elevation = dp(service, 10).toFloat()
         }
 
-        fun addCapsule(label: String, accentHex: String, onClick: () -> Unit) {
+        fun addPill(label: String, accentHex: String, onClick: () -> Unit) {
             val btn = TextView(service).apply {
                 text = label
-                textSize = 12.5f
+                textSize = 12f
                 typeface = Typeface.DEFAULT_BOLD
-                setTextColor(Color.parseColor("#F1F5F9"))
+                setTextColor(Color.parseColor("#F8FAFC"))
                 setSingleLine(true)
                 ellipsize = TextUtils.TruncateAt.END
-                setPadding(dp(service, 11), dp(service, 7), dp(service, 11), dp(service, 7))
+                setPadding(dp(service, 10), dp(service, 6), dp(service, 10), dp(service, 6))
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
                     cornerRadius = dp(service, 999).toFloat()
@@ -179,73 +207,47 @@ object FloatingSmartPortalRail {
                     onClick()
                 }
             }
-            container.addView(btn, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                marginStart = dp(service, 3)
-                marginEnd = dp(service, 3)
-            })
+            row.addView(
+                btn,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    marginStart = dp(service, 3)
+                    marginEnd = dp(service, 3)
+                }
+            )
         }
 
-        // 1. Open full visual Smart Portal Dock
-        addCapsule(if (isAr) "⚡ البوابة" else "⚡ Portal", "#263D5A") {
-            runCatching {
-                service.startActivity(
-                    Intent(service, MagicPortalActivity::class.java).apply {
-                        putExtra(MagicPortalActivity.EXTRA_INITIAL_TEXT, selectedText)
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                    }
-                )
+        // Instant Tooltip actions: Translate • Rewrite • Summarize • Ask AI • Close
+        addPill(if (isAr) "🌐 ترجمة" else "🌐 Translate", "#115E59") {
+            launchQuickAction(service, selectedText, WritingTransformAction.TRANSLATE_AR_EN)
+        }
+        addPill(if (isAr) "✏️ إعادة صياغة" else "✏️ Rewrite", "#1E3A5F") {
+            launchQuickAction(service, selectedText, WritingTransformAction.FORMAL)
+        }
+        addPill(if (isAr) "📝 تلخيص" else "📝 Summarize", "#3B2F63") {
+            launchQuickAction(service, selectedText, WritingTransformAction.SUMMARIZE)
+        }
+        addPill(if (isAr) "✨ اسأل AI" else "✨ Ask AI", "#0F4C81") {
+            launchQuickAction(service, selectedText, WritingTransformAction.ASK_AI)
+        }
+        addPill("✕", "#3B1D2A") { }
+
+        val shell = HorizontalScrollView(service).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(service, 999).toFloat()
+                setColor(Color.parseColor("#F40E1726"))
+                setStroke(dp(service, 1), Color.parseColor("#9910B981"))
             }
+            elevation = dp(service, 12).toFloat()
+            addView(row)
         }
 
-        // 2. Direct AI Translate / Rewrite
-        if (!analysis.isSensitive) {
-            addCapsule(if (isAr) "🌐 ترجم / صياغة" else "🌐 AI / Translate", "#12473F") {
-                runCatching {
-                    service.startActivity(
-                        Intent(service, ProcessTextActivity::class.java).apply {
-                            action = Intent.ACTION_PROCESS_TEXT
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_PROCESS_TEXT, selectedText)
-                            putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, false)
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                    )
-                }
-            }
-
-            // 3. Context-detected smart shortcut (WhatsApp / Maps / Link / Web Search)
-            val contextual = analysis.actions.firstOrNull {
-                it.kind in setOf(
-                    MagicActionKind.WHATSAPP_DIRECT,
-                    MagicActionKind.OPEN_MAPS,
-                    MagicActionKind.OPEN_URL,
-                    MagicActionKind.WEB_SEARCH
-                )
-            }
-            if (contextual != null && !PrivacyFirewall.isBlocked()) {
-                val ctxLabel = when (contextual.kind) {
-                    MagicActionKind.WHATSAPP_DIRECT -> if (isAr) "💬 واتساب" else "💬 WhatsApp"
-                    MagicActionKind.OPEN_MAPS -> if (isAr) "🗺️ خرائط" else "🗺️ Maps"
-                    MagicActionKind.OPEN_URL -> if (isAr) "🔗 فتح" else "🔗 Open"
-                    else -> if (isAr) "🔍 بحث" else "🔍 Search"
-                }
-                addCapsule(ctxLabel, "#1E3A5F") {
-                    runCatching {
-                        service.startActivity(
-                            Intent(Intent.ACTION_VIEW, Uri.parse(contextual.payload))
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        )
-                    }
-                }
-            }
-        }
-
-        // 4. Close button
-        addCapsule("✕", "#2A1F2D") { }
-
+        val maxWidth = (service.resources.displayMetrics.widthPixels * 0.94f).toInt()
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -256,11 +258,13 @@ object FloatingSmartPortalRail {
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             y = yPx
+            width = WindowManager.LayoutParams.WRAP_CONTENT
         }
+        shell.layoutParams = WindowManager.LayoutParams().apply { width = maxWidth }
 
         runCatching {
-            wm.addView(container, params)
-            attachedView = container
+            wm.addView(shell, params)
+            attachedView = shell
             attachedWm = wm
             val autoHide = Runnable { dismissInternal() }
             dismissRunnable = autoHide

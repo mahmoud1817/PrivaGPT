@@ -15,6 +15,8 @@ import com.privagpt.mobile.features.superhub.SuperToolCategory
 import com.privagpt.mobile.features.superhub.UnifiedToolEntry
 
 internal fun sectionIcon(section: String): ImageVector = when (section) {
+    "AI_MEDIA" -> PrivaIcons.AutoAwesome
+    "PRIVACY" -> Icons.Default.Lock
     "TRANSLATION" -> PrivaIcons.Subtitles
     "CALLS" -> Icons.Default.Phone
     "SPEECH", "VOICE" -> PrivaIcons.Mic

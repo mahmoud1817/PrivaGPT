@@ -456,7 +456,7 @@
 
         <receiver
             android:name=".features.widgets.PrivaAudioScenarioWidgetProvider"
-            android:exported="false"
+            android:exported="true"
             android:label="@string/widget_scenario_audio">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -468,7 +468,7 @@
 
         <receiver
             android:name=".features.widgets.PrivaStudyScenarioWidgetProvider"
-            android:exported="false"
+            android:exported="true"
             android:label="@string/widget_scenario_study">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -480,7 +480,7 @@
 
         <receiver
             android:name=".features.widgets.PrivaDocumentsScenarioWidgetProvider"
-            android:exported="false"
+            android:exported="true"
             android:label="@string/widget_scenario_documents">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />

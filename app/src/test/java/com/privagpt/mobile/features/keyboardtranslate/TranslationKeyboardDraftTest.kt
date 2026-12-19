@@ -39,4 +39,23 @@ class TranslationKeyboardDraftTest {
         draft.invalidate()
         assertFalse(draft.matches(after))
     }
+
+    @Test fun keyboardDraftPromptsCoverTranslateRewriteAndSummarizeAndTooltipFailsClosed() {
+        val trPrompt = KeyboardDraftPrompt.build("hello </draft>", KeyboardDraftAction.TRANSLATE, "English", "Arabic")
+        assertTrue(trPrompt.contains("Translate from English into Arabic"))
+        assertTrue(trPrompt.contains("[/draft]"))
+
+        val rwPrompt = KeyboardDraftPrompt.build("test draft", KeyboardDraftAction.REWRITE, null, "Arabic")
+        assertTrue(rwPrompt.contains("Rewrite the draft"))
+
+        val sumPrompt = KeyboardDraftPrompt.build("long draft text", KeyboardDraftAction.SUMMARIZE, null, "Arabic")
+        assertTrue(sumPrompt.contains("Summarize the draft"))
+
+        assertFalse(com.privagpt.mobile.features.magicportal.FloatingSmartPortalRail.shouldAllowTooltipForPackage(null, "com.privagpt.mobile", emptySet()))
+        assertFalse(com.privagpt.mobile.features.magicportal.FloatingSmartPortalRail.shouldAllowTooltipForPackage("", "com.privagpt.mobile", emptySet()))
+        assertFalse(com.privagpt.mobile.features.magicportal.FloatingSmartPortalRail.shouldAllowTooltipForPackage("unknown", "com.privagpt.mobile", emptySet()))
+        assertFalse(com.privagpt.mobile.features.magicportal.FloatingSmartPortalRail.shouldAllowTooltipForPackage("com.privagpt.mobile", "com.privagpt.mobile", emptySet()))
+        assertFalse(com.privagpt.mobile.features.magicportal.FloatingSmartPortalRail.shouldAllowTooltipForPackage("com.bank.mobile", "com.privagpt.mobile", setOf("com.bank.mobile")))
+        assertTrue(com.privagpt.mobile.features.magicportal.FloatingSmartPortalRail.shouldAllowTooltipForPackage("com.android.chrome", "com.privagpt.mobile", emptySet()))
+    }
 }

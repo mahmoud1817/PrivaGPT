@@ -109,17 +109,22 @@ class CloudOpenAiProvider(
     override fun capabilities(profile: HardwareProfile): ProviderCapabilities {
         val base = keyStore.apiBaseUrl
         val isLocal = ProviderErrorClassifier.isLocalOrLanUrl(base)
+        val isGoogleStudio = com.privagpt.mobile.core.security.GeminiStudioEndpoint.isGoogleOrigin(base)
         val modelLower = keyStore.apiModel.lowercase()
         return ProviderCapabilities(
             supportsToolCalling = true,
             supportsConstrainedDecoding = false,
-            supportsVision = looksVisionCapable(modelLower),
-            supportsAudio = com.privagpt.mobile.core.security.GeminiStudioEndpoint.isGoogleOrigin(base) ||
+            supportsVision = isGoogleStudio || looksVisionCapable(modelLower),
+            supportsAudio = isGoogleStudio ||
                 modelLower.contains("gemini") || modelLower.contains("audio"),
             contextLimit = 32_768,
             streaming = true,
             isRemoteCloud = !isLocal,
-            runtimeKind = if (isLocal) "Self-Hosted LAN / Ollama" else "Remote Cloud API"
+            runtimeKind = when {
+                isLocal -> "Self-Hosted LAN / Ollama"
+                isGoogleStudio -> "Google AI Studio (OpenAI-Compatible)"
+                else -> "OpenAI-Compatible API"
+            }
         )
     }
 

@@ -24,10 +24,10 @@ class CatalogSplitAndLocalizationTest {
         text.codePoints().anyMatch { cp -> cp in 0x1F1E6..0x1F1FF }
 
     @Test
-    fun `catalog cleanly partitions 51 tools into 18 assistant and 33 utility tools with full EN AR labels`() {
-        assertEquals(51, UnifiedToolCatalog.ALL_TOOLS.size)
-        assertEquals(18, UnifiedToolCatalog.ASSISTANT_TOOLS.size)
-        assertEquals(33, UnifiedToolCatalog.UTILITY_TOOLS.size)
+    fun `catalog cleanly partitions 8 core Developer Preview modules with full EN AR labels`() {
+        assertEquals(8, UnifiedToolCatalog.ALL_TOOLS.size)
+        assertEquals(5, UnifiedToolCatalog.ASSISTANT_TOOLS.size)
+        assertEquals(3, UnifiedToolCatalog.UTILITY_TOOLS.size)
 
         val assistantKeys = UnifiedToolCatalog.ASSISTANT_TOOLS.map { it.key }.toSet()
         val utilityKeys = UnifiedToolCatalog.UTILITY_TOOLS.map { it.key }.toSet()

@@ -88,6 +88,14 @@ enum class WritingTransformAction(val label: String, val instruction: String, va
         "Concise",
         "Make the text below shorter, sharper, and easier to read while keeping all key facts in the same language. Return ONLY the concise text."
     ),
+    SUMMARIZE(
+        "Summarize",
+        "Summarize the text below clearly into concise key points in the same language. Return ONLY the summary without preamble."
+    ),
+    ASK_AI(
+        "Ask AI",
+        "Explain or answer clearly and concisely about the selected text below in the same language."
+    ),
     FIX_GRAMMAR(
         "Fix Grammar",
         "Correct every spelling, grammar, and punctuation error in the text below while preserving the original tone and language. Return ONLY the corrected text."
@@ -132,6 +140,7 @@ class ProcessTextActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         val hasInternalAuth = SuperToolActivity.hasValidInternalAuth(this, intent)
         val isUniversal = hasInternalAuth && intent?.getBooleanExtra(EXTRA_UNIVERSAL_WRITING, false) == true
         val initialText = intent?.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString().orEmpty()
+        val autoActionName = intent?.getStringExtra(EXTRA_AUTO_ACTION)?.trim().orEmpty()
         val isReadOnly = intent?.getBooleanExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true) ?: true
         val candidateSnap = if (hasInternalAuth) {
             intent?.getStringExtra(EXTRA_SCREEN_SNAPSHOT_JSON)?.let { ScreenSnapshot.fromJson(it) }
@@ -272,6 +281,15 @@ class ProcessTextActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             if (transformSeq == myRunId) {
                                 isGenerating = false
                             }
+                        }
+                    }
+                }
+
+                LaunchedEffect(autoActionName, initialText) {
+                    if (autoActionName.isNotBlank() && editableSource.isNotBlank()) {
+                        val action = WritingTransformAction.entries.firstOrNull { it.name.equals(autoActionName, ignoreCase = true) }
+                        if (action != null) {
+                            runTransform(action.label, action.instruction, action.usesScreenContext)
                         }
                     }
                 }
@@ -578,6 +596,7 @@ class ProcessTextActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     companion object {
         const val EXTRA_UNIVERSAL_WRITING = "universal_writing"
         const val EXTRA_SCREEN_SNAPSHOT_JSON = "screen_snapshot_json"
+        const val EXTRA_AUTO_ACTION = "extra_auto_action"
 
         internal fun canShowDirectInjectButton(
             hasInternalAuth: Boolean,

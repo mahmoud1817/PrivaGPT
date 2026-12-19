@@ -6,27 +6,40 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AssistantCapabilityCatalogTest {
-    @Test fun allOldAssistantUrlsRemainRepresentedExactlyOnce() {
+    @Test fun allCoreModulesAndLegacyAliasesRemainRepresentedExactlyOnce() {
         val items = AssistantCapabilityCatalog.entries
+        assertEquals(8, items.size)
         val ids = items.flatMap { listOf(it.key) + it.legacyAliases }
         assertEquals(ids.size, ids.toSet().size)
-        assertTrue(ids.containsAll(UnifiedToolCatalog.ASSISTANT_TOOLS.map { it.key }))
-        assertEquals(UnifiedToolCatalog.KEY_SMART_NOTES,
-            AssistantCapabilityCatalog.canonicalKey(UnifiedToolCatalog.KEY_WRITING_ASSISTANT))
+        assertTrue(ids.containsAll(UnifiedToolCatalog.ALL_TOOLS.map { it.key }))
+        assertEquals(
+            SuperToolId.CIRCLE_TO_SEARCH.id,
+            AssistantCapabilityCatalog.canonicalKey(UnifiedToolCatalog.KEY_MAGIC_PORTAL)
+        )
+        assertEquals(
+            UnifiedToolCatalog.KEY_OS_AGENT_CONSOLE,
+            AssistantCapabilityCatalog.canonicalKey(SuperToolId.MACRO_ROUTINES.id)
+        )
     }
 
-    @Test fun coreAssistantGroupsAndCallLimitAreVisible() {
+    @Test fun threeCoreGroupsAndPrivateCallPreviewBadgeAreVisible() {
         val items = AssistantCapabilityCatalog.entries
-        assertEquals(6, items.map { it.group }.distinct().size)
-        assertEquals(4, items.count { it.group == AssistantCapabilityGroup.TRANSLATION })
-        assertEquals(AssistantRequirement.EXPERIMENTAL, items.single { it.key == AssistantCapabilityCatalog.IN_APP_CALL }.requirement)
-        assertTrue(items.single { it.key == UnifiedToolCatalog.KEY_CALL_INTERPRETER }.detailEn.contains("Does not capture"))
+        assertEquals(3, items.map { it.group }.distinct().size)
+        assertEquals(4, items.count { it.group == AssistantCapabilityGroup.AI_MEDIA })
+        assertEquals(2, items.count { it.group == AssistantCapabilityGroup.AUTOMATION })
+        assertEquals(2, items.count { it.group == AssistantCapabilityGroup.PRIVACY })
+        assertEquals(
+            AssistantRequirement.EXPERIMENTAL,
+            items.single { it.key == AssistantCapabilityCatalog.IN_APP_CALL }.requirement
+        )
     }
 
-    @Test fun searchFindsBothLanguagesAndKeepsUtilitiesSeparate() {
-        assertTrue(AssistantCapabilityCatalog.search("ترجمة الشاشة").any { it.key == UnifiedToolCatalog.KEY_SCREEN_TRANSLATE })
-        assertTrue(AssistantCapabilityCatalog.search("writing assistant").any { it.key == UnifiedToolCatalog.KEY_SMART_NOTES })
+    @Test fun searchFindsBothLanguagesAndExcludesPrunedUtilities() {
+        assertTrue(AssistantCapabilityCatalog.search("دائرة البحث").any { it.key == SuperToolId.CIRCLE_TO_SEARCH.id })
+        assertTrue(AssistantCapabilityCatalog.search("smart portal").any { it.key == SuperToolId.CIRCLE_TO_SEARCH.id })
         assertTrue(AssistantCapabilityCatalog.search("webrtc").any { it.key == AssistantCapabilityCatalog.IN_APP_CALL })
+        assertTrue(AssistantCapabilityCatalog.search("whisper").any { it.key == UnifiedToolCatalog.KEY_WHISPER_SRT_STUDIO })
         assertFalse(AssistantCapabilityCatalog.search("qr studio").isNotEmpty())
+        assertFalse(AssistantCapabilityCatalog.search("pomodoro").isNotEmpty())
     }
 }

@@ -3,6 +3,7 @@ package com.privagpt.mobile.features.photostudio
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -26,11 +27,11 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -40,6 +41,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,95 +58,126 @@ import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
-import com.privagpt.mobile.PrivaGptApplication
-import com.privagpt.mobile.ai.common.AiStreamEvent
-import com.privagpt.mobile.features.chat.ChatErrorFormatter
+import com.privagpt.mobile.features.imgcompress.ImageCompressorEngine
 import com.privagpt.mobile.ui.components.ToolBackButton
-import com.privagpt.mobile.ui.theme.PrivaAmber
 import com.privagpt.mobile.ui.theme.PrivaCyan
 import com.privagpt.mobile.ui.theme.PrivaEmerald
+import com.privagpt.mobile.ui.theme.isArabicUi
+import com.privagpt.mobile.ui.theme.tr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+/**
+ * Unified Privacy Photo & Blur Studio:
+ * - 100% on-device touch pixelation/blur, crop, rotate, filters, EXIF stripping, and target-KB compression
+ * - Uses single-pass ImageDecoder + rememberSaveable working cache path so gallery photos never vanish
+ */
 @Composable
 fun PhotoStudioScreen(
     onBack: () -> Unit,
     initialImageUri: Uri? = null
 ) {
     val ctx = LocalContext.current
-    val container = remember { (ctx.applicationContext as PrivaGptApplication).container }
     val scope = rememberCoroutineScope()
+    val isAr = isArabicUi()
+    fun pick(ar: String, en: String) = if (isAr) ar else en
+
+    var workingFilePath by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedPresetName by rememberSaveable { mutableStateOf(PhotoFilterPreset.ORIGINAL.name) }
+    var cropPresetName by rememberSaveable { mutableStateOf(CropAspectPreset.FREE.name) }
+    var rotationDegrees by rememberSaveable { mutableIntStateOf(0) }
+    var jpegQuality by rememberSaveable { mutableIntStateOf(82) }
+    var useTargetKb by rememberSaveable { mutableStateOf(false) }
+    var targetKb by rememberSaveable { mutableIntStateOf(200) }
+    var drawRedactMode by rememberSaveable { mutableStateOf(false) }
+
+    val selectedPreset = remember(selectedPresetName) {
+        PhotoFilterPreset.entries.firstOrNull { it.name == selectedPresetName } ?: PhotoFilterPreset.ORIGINAL
+    }
+    val cropPreset = remember(cropPresetName) {
+        CropAspectPreset.entries.firstOrNull { it.name == cropPresetName } ?: CropAspectPreset.FREE
+    }
 
     var baseBitmap by remember { mutableStateOf(BitmapStudioProcessor.createSampleStudioBitmap()) }
     var previewBitmap by remember { mutableStateOf(baseBitmap) }
-    var selectedPreset by remember { mutableStateOf(PhotoFilterPreset.ORIGINAL) }
-    var cropPreset by remember { mutableStateOf(CropAspectPreset.FREE) }
     var customRedactBoxes by remember { mutableStateOf<List<NormalizedRect>>(emptyList()) }
-    var drawRedactMode by remember { mutableStateOf(false) }
     var boxSize by remember { mutableStateOf(IntSize.Zero) }
     var dragStart by remember { mutableStateOf<Offset?>(null) }
     var dragEnd by remember { mutableStateOf<Offset?>(null) }
-    var rotationDegrees by remember { mutableIntStateOf(0) }
-    var jpegQuality by remember { mutableIntStateOf(82) }
-    var baseRawBytes by remember { mutableLongStateOf((baseBitmap.allocationByteCount).toLong()) }
+    var baseRawBytes by remember { mutableLongStateOf(baseBitmap.allocationByteCount.toLong()) }
     var compressedBytes by remember { mutableStateOf(ByteArray(0)) }
+    var effectiveQuality by remember { mutableIntStateOf(82) }
     var filterLatencyMs by remember { mutableLongStateOf(0L) }
     var statusBanner by remember { mutableStateOf<String?>(null) }
-    var visionAnswer by remember { mutableStateOf("") }
-    var isAskingVision by remember { mutableStateOf(false) }
-    var errorBanner by remember { mutableStateOf<String?>(null) }
+
+    suspend fun loadPickedUri(uri: Uri, sourceLabel: String) {
+        val loaded = withContext(Dispatchers.IO) {
+            val cached = BitmapStudioProcessor.copyUriToWorkingFile(ctx, uri)
+            val bmp = if (cached != null) {
+                BitmapStudioProcessor.decodeWorkingFile(cached, 1440)
+            } else {
+                BitmapStudioProcessor.decodeDownsampledUri(ctx, uri, 1440)
+            }
+            Triple(cached?.absolutePath, cached?.length() ?: 0L, bmp)
+        }
+        val bmp = loaded.third
+        if (bmp != null) {
+            workingFilePath = loaded.first
+            baseBitmap = bmp
+            baseRawBytes = if (loaded.second > 0L) loaded.second else bmp.allocationByteCount.toLong()
+            rotationDegrees = 0
+            selectedPresetName = PhotoFilterPreset.ORIGINAL.name
+            cropPresetName = CropAspectPreset.FREE.name
+            customRedactBoxes = emptyList()
+            statusBanner = "$sourceLabel (${bmp.width}×${bmp.height}) ✓"
+        } else {
+            statusBanner = pick("تعذّر فتح الصورة المختارة. جرّب صورة أخرى (JPG/PNG/WebP/HEIC).", "Could not decode selected image.")
+        }
+    }
+
+    // Restore working file after Activity recreation / picker return
+    LaunchedEffect(workingFilePath) {
+        val path = workingFilePath ?: return@LaunchedEffect
+        val file = File(path)
+        if (file.isFile) {
+            val restored = withContext(Dispatchers.IO) { BitmapStudioProcessor.decodeWorkingFile(file, 1440) }
+            if (restored != null) {
+                baseBitmap = restored
+                baseRawBytes = file.length().coerceAtLeast(1L)
+            }
+        }
+    }
 
     LaunchedEffect(initialImageUri) {
         if (initialImageUri != null) {
-            val loaded = withContext(Dispatchers.IO) {
-                BitmapStudioProcessor.decodeDownsampledUri(ctx, initialImageUri, 1280)
-            }
-            if (loaded != null) {
-                baseBitmap = loaded
-                baseRawBytes = loaded.allocationByteCount.toLong()
-                rotationDegrees = 0
-                selectedPreset = PhotoFilterPreset.ORIGINAL
-                cropPreset = CropAspectPreset.FREE
-                customRedactBoxes = emptyList()
-                visionAnswer = ""
-                errorBanner = null
-                statusBanner = "Shared image loaded (${loaded.width}×${loaded.height}) ✓"
-            }
+            loadPickedUri(initialImageUri, pick("تم تحميل الصورة المشتركة", "Shared photo loaded"))
         }
     }
 
-    val pickerLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.GetContent()
+    val visualPickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            scope.launch {
-                val loaded = withContext(Dispatchers.IO) {
-                    BitmapStudioProcessor.decodeDownsampledUri(ctx, uri, 1280)
-                }
-                if (loaded != null) {
-                    baseBitmap = loaded
-                    baseRawBytes = loaded.allocationByteCount.toLong()
-                    rotationDegrees = 0
-                    selectedPreset = PhotoFilterPreset.ORIGINAL
-                    cropPreset = CropAspectPreset.FREE
-                    customRedactBoxes = emptyList()
-                    visionAnswer = ""
-                    errorBanner = null
-                    statusBanner = "Loaded photo (${loaded.width}×${loaded.height})"
-                } else {
-                    statusBanner = "Could not decode selected image."
-                }
-            }
+            scope.launch { loadPickedUri(uri, pick("تم تحميل الصورة من المعرض", "Loaded photo")) }
         }
     }
 
-    LaunchedEffect(baseBitmap, selectedPreset, rotationDegrees, jpegQuality, cropPreset, customRedactBoxes) {
+    val documentPickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch { loadPickedUri(uri, pick("تم تحميل الصورة من الملفات", "Loaded image file")) }
+        }
+    }
+
+    LaunchedEffect(baseBitmap, selectedPreset, rotationDegrees, jpegQuality, useTargetKb, targetKb, cropPreset, customRedactBoxes) {
         val result = withContext(Dispatchers.Default) {
             val start = System.nanoTime()
             val processed = BitmapStudioProcessor.applyPreset(
@@ -154,13 +187,24 @@ fun PhotoStudioScreen(
                 customRedactBoxes = customRedactBoxes,
                 cropPreset = cropPreset
             )
-            val jpeg = BitmapStudioProcessor.compressToJpegBytes(processed, jpegQuality)
+            val (finalQ, jpeg) = if (useTargetKb) {
+                var bestBytes = ByteArray(0)
+                val (q, _) = ImageCompressorEngine.findBestQualityWithinLimit(targetKb * 1024) { candQ ->
+                    val b = BitmapStudioProcessor.compressToJpegBytes(processed, candQ)
+                    bestBytes = b
+                    b.size
+                }
+                q to (if (bestBytes.isNotEmpty()) BitmapStudioProcessor.compressToJpegBytes(processed, q) else bestBytes)
+            } else {
+                jpegQuality to BitmapStudioProcessor.compressToJpegBytes(processed, jpegQuality)
+            }
             val elapsed = ((System.nanoTime() - start) / 1_000_000L).coerceAtLeast(1L)
-            Triple(processed, jpeg, elapsed)
+            QuadStudioResult(processed, jpeg, finalQ, elapsed)
         }
-        previewBitmap = result.first
-        compressedBytes = result.second
-        filterLatencyMs = result.third
+        previewBitmap = result.bitmap
+        compressedBytes = result.jpeg
+        effectiveQuality = result.quality
+        filterLatencyMs = result.elapsedMs
     }
 
     Column(
@@ -190,7 +234,19 @@ fun PhotoStudioScreen(
             }
         }
 
-        Text("AI Photo Studio & Doc Scanner", style = MaterialTheme.typography.titleLarge)
+        Text(
+            tr("استوديو الخصوصية للصور (طمس وضغط محلي)", "Privacy Photo & Blur Studio"),
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            tr(
+                "طمس البيانات الحساسة باللمس (Blur/Pixelate) + ضغط الحجم بالـ KB + حذف بيانات الموقع EXIF محلياً بالكامل بدون إنترنت أو AI.",
+                "Local touch blur/pixelation, target-KB compression, and automatic EXIF metadata stripping — 100% offline."
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
 
         // Source controls
         Row(
@@ -200,26 +256,18 @@ fun PhotoStudioScreen(
             Button(
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-                onClick = { pickerLauncher.launch("image/*") }
+                onClick = {
+                    visualPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                }
             ) {
-                Text("🖼️ Pick Photo", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                Text(tr("🖼️ المعرض", "🖼️ Gallery"), style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
             }
             FilledTonalButton(
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-                onClick = {
-                    val sample = BitmapStudioProcessor.createSampleStudioBitmap()
-                    baseBitmap = sample
-                    baseRawBytes = sample.allocationByteCount.toLong()
-                    rotationDegrees = 0
-                    selectedPreset = PhotoFilterPreset.ORIGINAL
-                    cropPreset = CropAspectPreset.FREE
-                    customRedactBoxes = emptyList()
-                    visionAnswer = ""; errorBanner = null
-                    statusBanner = "Loaded sample card (${sample.width}×${sample.height})"
-                }
+                onClick = { documentPickerLauncher.launch(arrayOf("image/*")) }
             ) {
-                Text("🎨 Sample Card", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                Text(tr("📂 ملف صورة", "📂 Files"), style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
             }
             OutlinedButton(
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
@@ -228,11 +276,11 @@ fun PhotoStudioScreen(
                     customRedactBoxes = emptyList()
                 }
             ) {
-                Text("↻ Rotate", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                Text(tr("↻ تدوير", "↻ Rotate"), style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
             }
         }
 
-        // Live 60fps Image Preview + Touch-to-Redact Gesture Surface
+        // Live preview + touch redaction overlay
         Card(
             shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
@@ -279,7 +327,10 @@ fun PhotoStudioScreen(
                                                     bottom = ((e.y - oy) / renderedH).coerceIn(0f, 1f)
                                                 ).normalized()
                                                 customRedactBoxes = customRedactBoxes + rect
-                                                statusBanner = "🕵️ Redacted custom zone (${customRedactBoxes.size} boxes)"
+                                                statusBanner = pick(
+                                                    "🕵️ تم طمس منطقة حساسة (${customRedactBoxes.size})",
+                                                    "🕵️ Redacted zone (${customRedactBoxes.size})"
+                                                )
                                             }
                                         }
                                     ) { change, dragAmount ->
@@ -294,7 +345,7 @@ fun PhotoStudioScreen(
                 ) {
                     Image(
                         bitmap = previewBitmap.asImageBitmap(),
-                        contentDescription = "Photo Studio Preview",
+                        contentDescription = tr("معاينة الصورة", "Privacy photo preview"),
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -321,7 +372,7 @@ fun PhotoStudioScreen(
                     }
                 }
                 Text(
-                    text = "${selectedPreset.label} • Crop ${cropPreset.label} | ${
+                    text = "${selectedPreset.label} • ${cropPreset.label} • EXIF محذوف | ${
                         PhotoStudioEngine.formatSizeComparison(baseRawBytes, compressedBytes.size.toLong())
                     }",
                     style = MaterialTheme.typography.labelSmall,
@@ -330,7 +381,7 @@ fun PhotoStudioScreen(
             }
         }
 
-        // Interactive Touch-to-Redact & Crop Aspect Controls
+        // Touch-to-Redact & Crop Aspect Controls
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -342,25 +393,26 @@ fun PhotoStudioScreen(
                 onClick = { drawRedactMode = !drawRedactMode },
                 label = {
                     Text(
-                        if (drawRedactMode) "✏️ Drawing ON (Drag Photo)" else "✏️ Touch Redact (${customRedactBoxes.size})"
+                        if (drawRedactMode) tr("✏️ اسحب على الصورة للطمس", "✏️ Drag photo to blur")
+                        else tr("✏️ طمس باللمس (${customRedactBoxes.size})", "✏️ Touch Blur (${customRedactBoxes.size})")
                     )
                 }
             )
             if (customRedactBoxes.isNotEmpty()) {
                 AssistChip(
                     onClick = { customRedactBoxes = customRedactBoxes.dropLast(1) },
-                    label = { Text("↩ Undo Box") }
+                    label = { Text(tr("↩ تراجع", "↩ Undo")) }
                 )
                 AssistChip(
                     onClick = { customRedactBoxes = emptyList() },
-                    label = { Text("🗑️ Clear Boxes") }
+                    label = { Text(tr("🗑️ مسح الطمس", "🗑️ Clear")) }
                 )
             }
             CropAspectPreset.entries.forEach { preset ->
                 FilterChip(
                     selected = cropPreset == preset,
                     onClick = {
-                        cropPreset = preset
+                        cropPresetName = preset.name
                         customRedactBoxes = emptyList()
                     },
                     label = { Text("✂️ ${preset.label}") }
@@ -368,7 +420,7 @@ fun PhotoStudioScreen(
             }
         }
 
-        // Filter Preset Chips
+        // Local Filter Presets
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -378,31 +430,52 @@ fun PhotoStudioScreen(
             PhotoFilterPreset.entries.forEach { preset ->
                 FilterChip(
                     selected = selectedPreset == preset,
-                    onClick = { selectedPreset = preset },
+                    onClick = { selectedPresetName = preset.name },
                     label = { Text(preset.label) }
                 )
             }
         }
 
-        // JPEG Compression Quality Slider
+        // Compression + EXIF Stripping Card (merges Image Compressor cleanly into Privacy Photo Studio)
         Card(shape = RoundedCornerShape(16.dp)) {
-            Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Smart JPEG Compression Quality", style = MaterialTheme.typography.labelMedium)
-                    Text("$jpegQuality%", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        tr("ضغط لحد حجم مستهدف (Target KB) ومسح EXIF", "Target-KB Compression & EXIF Strip"),
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(checked = useTargetKb, onCheckedChange = { useTargetKb = it })
                 }
-                Slider(
-                    value = jpegQuality.toFloat(),
-                    onValueChange = { jpegQuality = it.roundToInt().coerceIn(50, 95) },
-                    valueRange = 50f..95f
-                )
+                if (useTargetKb) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(tr("الحد الأقصى المستهدف:", "Target size limit:"), style = MaterialTheme.typography.labelMedium)
+                        Text("$targetKb KB (Q=$effectiveQuality%)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = PrivaCyan)
+                    }
+                    Slider(
+                        value = targetKb.toFloat(),
+                        onValueChange = { targetKb = it.roundToInt().coerceIn(40, 1000) },
+                        valueRange = 40f..1000f
+                    )
+                } else {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(tr("جودة الضغط (JPEG بدون EXIF):", "JPEG Quality (EXIF-stripped):"), style = MaterialTheme.typography.labelMedium)
+                        Text("$jpegQuality%", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                    }
+                    Slider(
+                        value = jpegQuality.toFloat(),
+                        onValueChange = { jpegQuality = it.roundToInt().coerceIn(50, 95) },
+                        valueRange = 50f..95f
+                    )
+                }
             }
         }
 
-        // Save, Share, Ask Vision AI
+        // Save & Share (100% local privacy-safe export)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -416,19 +489,20 @@ fun PhotoStudioScreen(
                     scope.launch {
                         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
                         val savedUri = withContext(Dispatchers.IO) {
-                            BitmapStudioProcessor.saveToGalleryMediaStore(ctx, bytes, "PrivaGPT_$stamp")
+                            BitmapStudioProcessor.saveToGalleryMediaStore(ctx, bytes, "PrivaSafe_$stamp")
                         }
                         statusBanner = if (savedUri != null) {
-                            "Saved to Gallery ✓ (Pictures/PrivaGPT)"
+                            pick("تم الحفظ في المعرض بدون EXIF ✓ (Pictures/PrivaGPT)", "Saved EXIF-free photo to Gallery ✓")
                         } else {
-                            "Failed saving to MediaStore Gallery"
+                            pick("تعذّر الحفظ في المعرض.", "Failed saving to MediaStore Gallery.")
                         }
                     }
                 }
             ) {
-                Text("💾 Save to Gallery", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                Text(tr("💾 حفظ في المعرض", "💾 Save to Gallery"), style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
             }
             OutlinedButton(
+                modifier = Modifier.weight(1f),
                 enabled = compressedBytes.isNotEmpty(),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                 onClick = {
@@ -441,80 +515,28 @@ fun PhotoStudioScreen(
                             putExtra(Intent.EXTRA_STREAM, uri)
                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         }
-                        ctx.startActivity(Intent.createChooser(share, "Share Image"))
+                        ctx.startActivity(Intent.createChooser(share, pick("مشاركة صورة نظيفة", "Share Clean Image")))
                     }
                 }
             ) {
-                Text("📤 Share", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
-            }
-            FilledTonalButton(
-                modifier = Modifier.weight(1f),
-                enabled = compressedBytes.isNotEmpty() && !isAskingVision,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-                onClick = {
-                    val bytes = compressedBytes
-                    isAskingVision = true
-                    visionAnswer = ""
-                    errorBanner = null
-                    scope.launch {
-                        val tempJpeg = withContext(Dispatchers.IO) { BitmapStudioProcessor.writeTempJpeg(ctx, bytes) }
-                        val sb = StringBuilder()
-                        var streamErr: String? = null
-                        container.cloudClient.streamChat(
-                            baseUrl = container.keyStore.apiBaseUrl,
-                            apiKey = container.keyStore.apiKey,
-                            model = container.keyStore.apiModel,
-                            systemPrompt = "You are a concise multimodal assistant. Inspect the image and summarize visible text, numbers, and key details cleanly.",
-                            userPrompt = "Describe what is in this image and extract any key text or figures.",
-                            imageJpegFile = tempJpeg
-                        ).collect { ev ->
-                            when (ev) {
-                                is AiStreamEvent.Token -> {
-                                    sb.append(ev.delta)
-                                    visionAnswer = sb.toString()
-                                }
-                                is AiStreamEvent.Completed -> if (ev.fullText.isNotBlank()) {
-                                    sb.clear(); sb.append(ev.fullText); visionAnswer = sb.toString().trim()
-                                }
-                                is AiStreamEvent.Error -> streamErr = ev.message
-                                is AiStreamEvent.ToolCallsDetected -> Unit
-                            }
-                        }
-                        isAskingVision = false
-                        val err = streamErr
-                        if (err != null && visionAnswer.isBlank()) {
-                            errorBanner = ChatErrorFormatter.formatProviderError(
-                                rawError = err,
-                                mode = container.keyStore.activeAiMode,
-                                baseUrl = container.keyStore.apiBaseUrl,
-                                model = container.keyStore.apiModel
-                            )
-                        }
-                    }
-                }
-            ) {
-                Text("🔍 Ask Vision AI", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                Text(tr("📤 مشاركة نظيفة", "📤 Share Clean"), style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
             }
         }
 
-        if (isAskingVision) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-        }
         statusBanner?.let {
-            Text(it, style = MaterialTheme.typography.labelSmall, color = PrivaEmerald)
-        }
-        errorBanner?.let { err ->
-            Surface(shape = RoundedCornerShape(10.dp), color = PrivaAmber.copy(alpha = 0.14f)) {
-                Text(err, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(10.dp))
-            }
-        }
-        if (visionAnswer.isNotBlank()) {
-            Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f))) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("🔍 Vision AI Analysis", style = MaterialTheme.typography.labelSmall)
-                    Text(visionAnswer, style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content))
-                }
-            }
+            Text(
+                it,
+                style = MaterialTheme.typography.labelSmall.copy(textDirection = TextDirection.Content),
+                color = PrivaEmerald,
+                fontWeight = FontWeight.SemiBold
+            )
         }
     }
 }
+
+private data class QuadStudioResult(
+    val bitmap: android.graphics.Bitmap,
+    val jpeg: ByteArray,
+    val quality: Int,
+    val elapsedMs: Long
+)

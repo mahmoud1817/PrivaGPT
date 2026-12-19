@@ -91,11 +91,11 @@ fun WidgetsGalleryScreen(onBack: () -> Unit) {
             ),
             WidgetSpecItem(
                 icon = PrivaIcons.Dashboard,
-                titleAr = "لوحة التحكم السريعة للخصائص",
-                titleEn = "Flagship AI Command Deck",
+                titleAr = "لوحة الاختصارات الأساسية",
+                titleEn = "Core Assistant Command Deck",
                 sizeLabel = "4×2",
-                descAr = "اختصارات لدائرة البحث، والترجمة الحية، وترجمة الشاشة، وتبويب المساعد، وQR، وإعدادات الاختصارات.",
-                previewLine = "دائرة البحث · ترجمة حية · ترجمة الشاشة · المساعد · QR · الاختصارات",
+                descAr = "اختصارات مباشرة لدائرة البحث، والمحادثة، وملفاتي، ووحدات المساعد، وفاحص الصلاحيات، والويدجيتس.",
+                previewLine = "دائرة البحث · المحادثة · ملفاتي · المساعد · فاحص الصلاحيات · الويدجيتس",
                 providerClass = PrivaCommandDeckWidgetProvider::class.java
             ),
             WidgetSpecItem(
@@ -109,47 +109,47 @@ fun WidgetsGalleryScreen(onBack: () -> Unit) {
             ),
             WidgetSpecItem(
                 icon = PrivaIcons.EditNote,
-                titleAr = "ملاحظة سريعة ولصق من الحافظة",
-                titleEn = "Quick Note & Clipboard Pin",
+                titleAr = "الوصول السريع وملفاتي",
+                titleEn = "Quick Access & Files",
                 sizeLabel = "3×2",
-                descAr = "يعرض آخر عنصر منسوخ ويفتح التسجيل الصوتي، الحافظة، أو مسجل الأفكار السريعة بلمسة.",
-                previewLine = "آخر نص منسوخ · تسجيل صوتي · حافظة · ملاحظة",
+                descAr = "يعرض آخر مقتطف آمن ويفتح المحادثة، ووحدات المساعد، وملفاتي بلمسة.",
+                previewLine = "آخر مقتطف آمن · المحادثة · المساعد · ملفاتي",
                 providerClass = PrivaQuickNoteWidgetProvider::class.java
             ),
             WidgetSpecItem(
                 icon = PrivaIcons.History,
-                titleAr = "الملخص اليومي والتركيز",
-                titleEn = "Daily Digest & Study Brief",
+                titleAr = "ملخص الخصوصية والنظام",
+                titleEn = "Privacy & System Brief",
                 sizeLabel = "4×2",
-                descAr = "يعرض عدد التنبيهات الملتقطة وحالة المحرك مع اختصارات البطاقات التعليمية ومؤقت التركيز.",
-                previewLine = "التنبيهات · بطاقات المذاكرة · مؤقت التركيز · التطبيقات",
+                descAr = "يعرض حالة التنبيهات والملفات مع اختصارات فاحص الصلاحيات ووحدات المساعد.",
+                previewLine = "التنبيهات · فاحص الصلاحيات · وحدات المساعد",
                 providerClass = PrivaDailyBriefWidgetProvider::class.java
             ),
             WidgetSpecItem(
                 icon = PrivaIcons.Mic,
-                titleAr = "الصوت والقراءة",
-                titleEn = "Audio and reading",
+                titleAr = "المحادثة والصوت",
+                titleEn = "Chat & Voice",
                 sizeLabel = "3×2",
-                descAr = "افتح المذكرات للتسجيل أو استيراد ملف، أو انتقل إلى القارئ والمحادثة. يفتح زر المساعد نافذته دون تشغيل الميكروفون تلقائيًا.",
-                previewLine = "مذكرة صوتية · قارئ صوتي · سؤال مكتوب · مساعد صوتي",
+                descAr = "وصول مباشر للمحادثة، والمساعد الصوتي، ووحدات المساعد، وملفاتي.",
+                previewLine = "المحادثة · مساعد صوتي · المساعد · ملفاتي",
                 providerClass = PrivaAudioScenarioWidgetProvider::class.java
             ),
             WidgetSpecItem(
                 icon = PrivaIcons.Layers,
-                titleAr = "الدراسة والتركيز",
-                titleEn = "Study and focus",
+                titleAr = "الشاشة والخصوصية",
+                titleEn = "Screen & Privacy",
                 sizeLabel = "3×2",
-                descAr = "تنقّل مباشرة بين مؤقت التركيز وبطاقات المذاكرة والمهام وتتبع العادات.",
-                previewLine = "مؤقت التركيز · بطاقات المذاكرة · المهام · العادات",
+                descAr = "تنقّل مباشرة بين دائرة البحث ووحدات المساعد وفاحص الصلاحيات والويدجيتس.",
+                previewLine = "دائرة البحث · المساعد · فاحص الصلاحيات · الويدجيتس",
                 providerClass = PrivaStudyScenarioWidgetProvider::class.java
             ),
             WidgetSpecItem(
                 icon = PrivaIcons.ContentCopy,
-                titleAr = "الملفات والمستندات",
-                titleEn = "Files and documents",
+                titleAr = "ملفاتي والبحث الدلالي",
+                titleEn = "My Files & Search",
                 sizeLabel = "3×2",
-                descAr = "افتح ملفاتي أو أدوات PDF، ورموز QR، وتنسيق النص بمجرد اللمس.",
-                previewLine = "ملفاتي · أدوات PDF · رموز QR · تنسيق النص",
+                descAr = "افتح ملفاتي والمحادثة ودائرة البحث وفاحص الصلاحيات بلمسة واحدة.",
+                previewLine = "ملفاتي · المحادثة · دائرة البحث · فاحص الصلاحيات",
                 providerClass = PrivaDocumentsScenarioWidgetProvider::class.java
             )
         )
@@ -201,9 +201,8 @@ fun WidgetsGalleryScreen(onBack: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall
                 )
                 val shortcuts = listOf(
-                    Triple("priva_voice_home", "المساعد الصوتي", null),
-                    Triple("priva_circle_home", "دائرة البحث", ShortcutTargetAction.CIRCLE_TO_SEARCH),
-                    Triple("priva_translate_home", "ترجمة الشاشة", ShortcutTargetAction.SCREEN_TRANSLATE)
+                    Triple("priva_voice_home", tr("المساعد الصوتي", "Voice Assistant"), null),
+                    Triple("priva_circle_home", tr("دائرة البحث", "Circle Search"), ShortcutTargetAction.CIRCLE_TO_SEARCH)
                 )
                 fun pinShortcut(id: String, label: String, launch: Intent) {
                     val manager = ctx.getSystemService(ShortcutManager::class.java)
@@ -233,6 +232,7 @@ fun WidgetsGalleryScreen(onBack: () -> Unit) {
                                 this.action = Intent.ACTION_VIEW
                                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                                 putExtra(SuperToolActivity.EXTRA_DISPATCH_SHORTCUT, action.name)
+                                SuperToolActivity.attachInternalAuth(ctx, this)
                             }
                             pinShortcut(id, label, launch)
                         }

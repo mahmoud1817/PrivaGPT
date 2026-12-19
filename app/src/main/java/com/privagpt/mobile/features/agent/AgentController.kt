@@ -159,8 +159,13 @@ class AgentController(
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
-                approvals.finish(entryId, actionId, ToolApprovalResult(false, "Unable to confirm execution result.", 0L))
+            } catch (e: Exception) {
+                val detail = e.message?.take(140).orEmpty()
+                approvals.finish(
+                    entryId,
+                    actionId,
+                    ToolApprovalResult(false, detail.ifBlank { "فشل تنفيذ الأداة؛ تحقق من الصلاحيات." }, 0L)
+                )
             }
         }
         actionJobs[actionId] = RunningAction(entryId, job)
@@ -232,7 +237,7 @@ class AgentController(
                     when (ev) {
                         is AgentLoopEvent.StepStarted -> {
                             val prefix = if (stepTrace.isEmpty()) "" else stepTrace.joinToString("\n") + "\n"
-                            updateAssistantEntry(assistantId, prefix + ev.status)
+                            updateAssistantEntry(assistantId, prefix + "⏳ [${ev.step}] ${ev.status}")
                         }
                         is AgentLoopEvent.StreamingDelta -> {
                             val prefix = if (stepTrace.isEmpty()) "" else stepTrace.joinToString("\n") + "\n\n"
@@ -242,12 +247,15 @@ class AgentController(
                             val prefix = if (stepTrace.isEmpty()) "" else stepTrace.joinToString("\n") + "\n"
                             updateAssistantEntry(
                                 assistantId,
-                                "${prefix}Running step ${ev.step}: ${ev.call.tool}..."
+                                "${prefix}▶ خطوة ${ev.step}: تشغيل ${ev.call.tool}…"
                             )
                         }
                         is AgentLoopEvent.ToolCompleted -> {
-                            val tag = if (ev.result.success) "OK" else "FAIL"
-                            stepTrace.add("[$tag ${ev.result.latencyMs}ms] ${ev.call.tool}: ${ev.result.output}")
+                            val tag = if (ev.result.success) "✅ OK" else "❌ FAIL"
+                            val outPreview = ev.result.output.trim().ifBlank {
+                                if (ev.result.success) "تم بنجاح" else "لم يُرجع نتيجة"
+                            }
+                            stepTrace.add("[$tag · خطوة ${ev.step} · ${ev.result.latencyMs}ms] ${ev.call.tool}: $outPreview")
                             updateAssistantEntry(assistantId, stepTrace.joinToString("\n"))
                         }
                         is AgentLoopEvent.ConfirmationRequired -> {
@@ -261,7 +269,13 @@ class AgentController(
                             }
                         }
                         is AgentLoopEvent.Finished -> {
-                            updateAssistantEntry(assistantId, ev.fullText)
+                            val finalBody = ev.fullText.trim()
+                            val combined = if (stepTrace.isNotEmpty() && !finalBody.contains(stepTrace.first())) {
+                                stepTrace.joinToString("\n") + "\n\n" + finalBody
+                            } else {
+                                finalBody
+                            }
+                            updateAssistantEntry(assistantId, combined.ifBlank { "اكتملت المهمة." })
                         }
                         is AgentLoopEvent.Error -> {
                             val formattedErr = ChatErrorFormatter.formatProviderError(
