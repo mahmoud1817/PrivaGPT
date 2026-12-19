@@ -357,9 +357,12 @@ class OpenAiCompatibleClient internal constructor(private val client: OkHttpClie
         apiKey: String,
         wavFile: File,
         languageHint: String? = null,
-        model: String = GEMINI_FALLBACK_MODEL
+        model: String = ""
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
+            require(wavFile.length() <= MAX_AUDIO_UPLOAD_BYTES) {
+                "Audio exceeds 12 MiB upload limit."
+            }
             val (cleanBase, cleanKey) = resolveEffectiveEndpoint(baseUrl, apiKey)
             EndpointOriginPolicy.validateRequestTransport(cleanBase)?.let { error(it) }
             if (GeminiStudioEndpoint.isGoogleOrigin(cleanBase)) {
@@ -392,9 +395,6 @@ class OpenAiCompatibleClient internal constructor(private val client: OkHttpClie
                 .build()
 
             client.newCall(req).execute().use { resp ->
-                if (resp.code == 404) {
-                    return@runCatching transcribeViaChatInputAudio(cleanBase, cleanKey, model, wavFile, languageHint)
-                }
                 if (!resp.isSuccessful) {
                     error("STT HTTP ${resp.code}: ${resp.body?.string()?.take(200)}")
                 }
@@ -415,13 +415,19 @@ class OpenAiCompatibleClient internal constructor(private val client: OkHttpClie
         require(wavFile.length() <= MAX_AUDIO_UPLOAD_BYTES) {
             "Audio exceeds 12 MiB upload limit."
         }
+        require(model.isNotBlank()) {
+            "No explicit cloud audio model configured."
+        }
         val endpoint = if (cleanBase.endsWith("/chat/completions")) cleanBase else "$cleanBase/chat/completions"
         val b64 = Base64.encodeToString(wavFile.readBytes(), Base64.NO_WRAP)
         val instruction = buildString {
             append("Transcribe the spoken words in this audio accurately and concisely. Output ONLY the transcript text; if silent or no speech, output empty.")
             if (!languageHint.isNullOrBlank()) append(" Language hint: $languageHint.")
         }
-        val effectiveModel = model.ifBlank { GEMINI_FALLBACK_MODEL }
+        val effectiveModel = model.trim()
+        require(effectiveModel.isNotBlank()) {
+            "No explicit cloud audio model configured."
+        }
         val payload = buildJsonObject {
             put("model", effectiveModel)
             put("temperature", 0.0)
@@ -497,6 +503,9 @@ class OpenAiCompatibleClient internal constructor(private val client: OkHttpClie
         require(wavFile.length() <= MAX_AUDIO_UPLOAD_BYTES) {
             "Audio exceeds 12 MiB upload limit."
         }
+        require(model.isNotBlank()) {
+            "No explicit cloud audio model configured."
+        }
         val endpoint = if (cleanBase.endsWith("/chat/completions")) cleanBase else "$cleanBase/chat/completions"
         val b64 = Base64.encodeToString(wavFile.readBytes(), Base64.NO_WRAP)
         val prompt = "Listen to this audio clip. If there is no clear human speech, reply ONLY with {\"t\":\"\",\"tr\":\"\"}. " +
@@ -536,12 +545,6 @@ class OpenAiCompatibleClient internal constructor(private val client: OkHttpClie
 
         client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) {
-                if (resp.code in setOf(400, 404, 422) && !GeminiStudioEndpoint.isGoogleOrigin(cleanBase)) {
-                    val transcript = transcribeWavAudio(cleanBase, apiKey, wavFile, model = model).getOrNull()
-                    if (!transcript.isNullOrBlank()) {
-                        return transcript to ""
-                    }
-                }
                 error("Audio STT+Translate HTTP ${resp.code}: ${resp.body?.string()?.take(200)}")
             }
             val raw = resp.body?.string().orEmpty()
@@ -701,7 +704,6 @@ class OpenAiCompatibleClient internal constructor(private val client: OkHttpClie
         fun resolveFastRealtimeAudioModel(effectiveBase: String, configuredModel: String): String {
             return com.privagpt.mobile.core.security.ManualCloudModel
                 .normalize(effectiveBase, configuredModel)
-                .ifBlank { GEMINI_FALLBACK_MODEL }
         }
     }
 }

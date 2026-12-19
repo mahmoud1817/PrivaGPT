@@ -172,6 +172,65 @@ class OpenAiStreamTest {
             oversized.delete()
         }
     }
+
+    @Test fun transcribeWavAudioRejectsOver12MiBBeforeMultipartUploadAndDoesNotFallbackOn404() = runBlocking {
+        // 1. Oversized WAV (> 12 MiB) must be rejected before any HTTP call
+        val oversizedWav = File.createTempFile("privagpt_oversized_", ".wav")
+        val smallWav = File.createTempFile("privagpt_small_", ".wav")
+        try {
+            RandomAccessFile(oversizedWav, "rw").use { raf ->
+                raf.setLength(OpenAiCompatibleClient.MAX_AUDIO_UPLOAD_BYTES + 1L)
+            }
+            smallWav.writeBytes(byteArrayOf(0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00))
+
+            val seenUrls = mutableListOf<String>()
+            val client = OpenAiCompatibleClient(
+                OkHttpClient.Builder()
+                    .addInterceptor { chain ->
+                        seenUrls += chain.request().url.toString()
+                        okhttp3.Response.Builder()
+                            .request(chain.request())
+                            .protocol(okhttp3.Protocol.HTTP_1_1)
+                            .code(404)
+                            .message("Not Found")
+                            .body("""{"error":"not found"}""".toByteArray().let {
+                                okhttp3.ResponseBody.create(null, it)
+                            })
+                            .build()
+                    }
+                    .build()
+            )
+
+            val oversizedRes = client.transcribeWavAudio(
+                baseUrl = "https://api.openai.com/v1",
+                apiKey = "sk-test",
+                wavFile = oversizedWav
+            )
+            assertTrue("Oversized WAV must fail", oversizedRes.isFailure)
+            assertTrue(oversizedRes.exceptionOrNull()?.message.orEmpty().contains("12 MiB"))
+            assertEquals("Oversized WAV must fail before any network upload", 0, seenUrls.size)
+
+            // 2. HTTP 404 on /audio/transcriptions must NOT silently fall back to /chat/completions
+            val notFoundRes = client.transcribeWavAudio(
+                baseUrl = "https://api.openai.com/v1",
+                apiKey = "sk-test",
+                wavFile = smallWav
+            )
+            assertTrue("404 on /audio/transcriptions must fail explicitly", notFoundRes.isFailure)
+            assertEquals("Must only make the single /audio/transcriptions call with no silent fallback", 1, seenUrls.size)
+            assertTrue(seenUrls.single().endsWith("/audio/transcriptions"))
+            assertFalse(seenUrls.any { it.contains("/chat/completions") })
+
+            // 3. resolveFastRealtimeAudioModel must not silently inject GEMINI_FALLBACK_MODEL
+            assertEquals(
+                "",
+                OpenAiCompatibleClient.resolveFastRealtimeAudioModel("https://generativelanguage.googleapis.com/v1beta/openai", "")
+            )
+        } finally {
+            oversizedWav.delete()
+            smallWav.delete()
+        }
+    }
 }
 
 /** Isolated host-only loopback fixture; the app constructor always installs PrivacyFirewall. */

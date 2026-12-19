@@ -504,11 +504,12 @@ class ProcessTextActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                         ) {
                                             Text("Replace")
                                         }
-                                    } else if (accConnected || shizukuState.userServiceBound) {
+                                    } else if (canShowDirectInjectButton(hasInternalAuth, isUniversal, accConnected, shizukuState.userServiceBound)) {
                                         Button(
                                             modifier = Modifier.weight(1f),
                                             enabled = resultText.isNotBlank() && !isGenerating,
                                             onClick = {
+                                                if (!hasInternalAuth || !isUniversal) return@Button
                                                 val textToInject = resultText
                                                 val appCtx = applicationContext
                                                 val ownPkg = packageName
@@ -577,6 +578,13 @@ class ProcessTextActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     companion object {
         const val EXTRA_UNIVERSAL_WRITING = "universal_writing"
         const val EXTRA_SCREEN_SNAPSHOT_JSON = "screen_snapshot_json"
+
+        internal fun canShowDirectInjectButton(
+            hasInternalAuth: Boolean,
+            isUniversal: Boolean,
+            accConnected: Boolean,
+            shizukuBound: Boolean
+        ): Boolean = hasInternalAuth && isUniversal && (accConnected || shizukuBound)
 
         fun createUniversalIntent(context: Context, draftText: String = "", snapshotJson: String? = null): Intent =
             Intent(context, ProcessTextActivity::class.java).apply {

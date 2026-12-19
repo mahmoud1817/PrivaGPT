@@ -168,20 +168,18 @@ class PrivaUserService : IPrivaUserService.Stub {
     override fun inputText(text: String?): Boolean {
         val safe = text.orEmpty()
         if (safe.isEmpty()) return true
-        // Fast ASCII direct shell input with strict quoting; falls back to IClipboard Binder + PASTE for Arabic/Unicode
+        // Only direct ASCII shell input runs in the Shizuku process; Unicode/Arabic returns false
+        // so ShizukuExecutor routes it through the unified protected clipboard (EXTRA_IS_SENSITIVE + clearPrimaryClip).
+        if (!canUseDirectAsciiShellInput(safe)) {
+            return false
+        }
         val escaped = safe
             .replace("\\", "\\\\")
             .replace("\"", "\\\"")
             .replace("$", "\\$")
             .replace("`", "\\`")
             .replace(" ", "%s")
-        val isAscii = safe.all { it.code in 32..126 }
-        if (isAscii) {
-            return execSync("input text \"$escaped\"", 4000).first == 0
-        }
-        val clipOk = setClipboardViaBinder(safe) ||
-            execSync("cmd clipboard set text '" + safe.replace("'", "'\\''") + "'", 3000).first == 0
-        return if (clipOk) pressKey(KeyEvent.KEYCODE_PASTE) else false
+        return execSync("input text \"$escaped\"", 4000).first == 0
     }
 
     @SuppressLint("PrivateApi", "DiscouragedPrivateApi")
@@ -442,5 +440,8 @@ class PrivaUserService : IPrivaUserService.Stub {
             reader.join(1000)
             process.exitValue() to buffer.toString().trim()
         }.getOrElse { err -> -1 to (err.message ?: "Execution failure") }
+
+        internal fun canUseDirectAsciiShellInput(text: String): Boolean =
+            text.isNotEmpty() && text.all { it.code in 32..126 }
     }
 }

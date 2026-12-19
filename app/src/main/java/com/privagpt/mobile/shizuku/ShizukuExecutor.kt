@@ -290,7 +290,7 @@ class ShizukuExecutor(context: Context) {
                     } else {
                         val hint = args["targetHint"] ?: args["hint"]
                         val res = a11y?.inputTextIntoFocusedOrFirstEditable(txt, targetHint = hint, excludeOwnApp = true)
-                        if (res != null && res.first) res else null
+                        if (res != null && (res.first || isSecurityInputRejection(res.second))) res else null
                     }
                 }
                 "scroll" -> {
@@ -380,13 +380,12 @@ class ShizukuExecutor(context: Context) {
                                     val cy = candidate.center[1]
                                     val ok = svc.tapNode(cx, cy)
                                     ok to if (ok) {
-                                        "Tapped '${candidate.text ?: candidate.desc ?: needle}' at ($cx, $cy)"
+                                        "Tapped matching UI element at ($cx, $cy)"
                                     } else {
                                         "Failed tap at ($cx, $cy)"
                                     }
                                 } else {
-                                    val visibleLabels = snap.nodes.mapNotNull { it.text ?: it.desc }.distinct().take(10)
-                                    false to "No UI element matching '$needle' in ${snap.pkg}. Visible: ${visibleLabels.joinToString(", ")}"
+                                    false to "No matching UI element found"
                                 }
                             }
                         }
@@ -417,35 +416,44 @@ class ShizukuExecutor(context: Context) {
                     "input_text" -> {
                         val txt = args["text"].orEmpty()
                         val (_, customBlocked) = SecureKeyStore.readPrivacySettings(appContext)
-                        if (captureFreshUiSnapshot(
-                                redactSensitive = true,
-                                customBlockedPackages = customBlocked,
-                                excludeOwnApp = true
-                            )?.blockedApp == true
-                        ) {
-                            false to "Blocked: target screen is a protected app"
+                        val verifiedSnap = captureFreshUiSnapshot(
+                            redactSensitive = true,
+                            customBlockedPackages = customBlocked,
+                            excludeOwnApp = true
+                        )
+                        if (!canFallbackToShizukuInput(a11yResult = null, snapshot = verifiedSnap)) {
+                            false to "Blocked: could not verify target screen safely"
                         } else {
                             var ok = svc.inputText(txt)
                             if (!ok && txt.isNotEmpty()) {
-                                // App-process clipboard + Shizuku KEYCODE_PASTE fallback for non-ASCII / Arabic
-                                withContext(Dispatchers.Main) {
-                                    runCatching {
-                                        val cm = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                        val clip = ClipData.newPlainText("privagpt", txt).apply {
-                                            description.extras = PersistableBundle().apply {
-                                                putBoolean("android.content.extra.IS_SENSITIVE", true)
+                                // Unified protected app-process clipboard + Shizuku KEYCODE_PASTE fallback for non-ASCII / Arabic
+                                var wroteClipboard = false
+                                try {
+                                    withContext(Dispatchers.Main) {
+                                        runCatching {
+                                            val cm = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                            val clip = ClipData.newPlainText("privagpt", txt).apply {
+                                                description.extras = PersistableBundle().apply {
+                                                    putBoolean("android.content.extra.IS_SENSITIVE", true)
+                                                }
                                             }
+                                            cm.setPrimaryClip(clip)
+                                            wroteClipboard = true
                                         }
-                                        cm.setPrimaryClip(clip)
                                     }
-                                }
-                                ok = svc.pressKey(KeyEvent.KEYCODE_PASTE)
-                                delay(400L)
-                                withContext(Dispatchers.Main) {
-                                    runCatching {
-                                        val cm = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                                            cm.clearPrimaryClip()
+                                    if (wroteClipboard) {
+                                        ok = svc.pressKey(KeyEvent.KEYCODE_PASTE)
+                                        delay(400L)
+                                    }
+                                } finally {
+                                    if (wroteClipboard) {
+                                        withContext(Dispatchers.Main + kotlinx.coroutines.NonCancellable) {
+                                            runCatching {
+                                                val cm = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                                                    cm.clearPrimaryClip()
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -597,5 +605,29 @@ class ShizukuExecutor(context: Context) {
 
     companion object {
         private const val SHIZUKU_PERMISSION_REQ_CODE = 20001
+
+        internal fun isSecurityInputRejection(message: String?): Boolean {
+            if (message.isNullOrBlank()) return false
+            val lower = message.lowercase(Locale.ROOT)
+            return lower.contains("blocked") ||
+                lower.contains("protected") ||
+                lower.contains("sensitive") ||
+                lower.contains("password") ||
+                lower.contains("محمي") ||
+                lower.contains("كلمة مرور")
+        }
+
+        internal fun canFallbackToShizukuInput(
+            a11yResult: Pair<Boolean, String>?,
+            snapshot: ScreenSnapshot?
+        ): Boolean {
+            if (a11yResult != null && !a11yResult.first && isSecurityInputRejection(a11yResult.second)) {
+                return false
+            }
+            if (snapshot == null || snapshot.blockedApp || snapshot.redactedCount > 0) {
+                return false
+            }
+            return true
+        }
     }
 }

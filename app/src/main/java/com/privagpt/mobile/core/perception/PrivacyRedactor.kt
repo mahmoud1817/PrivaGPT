@@ -44,8 +44,12 @@ object PrivacyRedactor {
 
     private val CARD_NUMBER_REGEX = Regex("""\b(?:\d[ -]*?){13,19}\b""")
     private val OTP_CONTEXT_REGEX = Regex(
-        """(?i)\b(otp|code|verification|pin|رمز|تحقق|تأكيد)\b[^\d\n]{0,20}(\d{4,8})\b"""
+        """(?iu)\b(otp|code|verification|pin|passcode|رمز|تحقق|تأكيد|كود)\b[^\d\n]{0,24}(\d{4,8})\b"""
     )
+    private val OTP_BEFORE_KEYWORD_REGEX = Regex(
+        """(?iu)\b(\d{4,8})\b[^\d\n]{0,24}\b(otp|code|verification|pin|passcode|رمز|تحقق|تأكيد|كود)\b"""
+    )
+    private val OTP_STANDALONE_REGEX = Regex("""^\s*(?:[A-Za-z]-)?(\d{4,8})\s*$""")
     private val API_TOKEN_REGEX = Regex(
         """\b(sk-[A-Za-z0-9_-]{16,}|gsk_[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{20,}|AQ\.[0-9A-Za-z_-]{20,}|ghp_[A-Za-z0-9]{20,}|Bearer\s+[A-Za-z0-9._-]{16,})\b"""
     )
@@ -133,6 +137,16 @@ object PrivacyRedactor {
         }
         if (OTP_CONTEXT_REGEX.containsMatchIn(out)) {
             out = OTP_CONTEXT_REGEX.replace(out) { m -> "${m.groupValues[1]} $REDACTED_TOKEN" }
+            hit = true
+        }
+        if (OTP_BEFORE_KEYWORD_REGEX.containsMatchIn(out)) {
+            out = OTP_BEFORE_KEYWORD_REGEX.replace(out) { m ->
+                m.value.replace(m.groupValues[1], REDACTED_TOKEN)
+            }
+            hit = true
+        }
+        if (OTP_STANDALONE_REGEX.matches(out)) {
+            out = REDACTED_TOKEN
             hit = true
         }
         if (CARD_NUMBER_REGEX.containsMatchIn(out)) {

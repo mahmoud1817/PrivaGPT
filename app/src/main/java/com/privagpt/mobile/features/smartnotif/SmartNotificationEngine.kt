@@ -44,8 +44,12 @@ data class NotificationDigestSummary(
 object SmartNotificationEngine {
 
     private val OTP_PATTERN = Regex(
-        """(?i)(?:otp|code|verification|pin|passcode|رمز|تحقق|تأكيد|كود)\b[^\d\n]{0,20}(\d{4,8})\b"""
+        """(?iu)(?:otp|code|verification|pin|passcode|رمز|تحقق|تأكيد|كود)\b[^\d\n]{0,24}(\d{4,8})\b"""
     )
+    private val OTP_BEFORE_KEYWORD_PATTERN = Regex(
+        """(?iu)\b(\d{4,8})\b[^\d\n]{0,24}\b(?:otp|code|verification|pin|passcode|رمز|تحقق|تأكيد|كود)\b"""
+    )
+    private val OTP_STANDALONE_PATTERN = Regex("""^\s*(?:[A-Za-z]-)?(\d{4,8})\s*$""")
     private val CARD_PATTERN = Regex("""\b(?:\d[ -]*?){13,19}\b""")
     private val API_PATTERN = Regex("""\b(sk-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{20,}|ghp_[A-Za-z0-9]{20,})\b""")
 
@@ -87,7 +91,7 @@ object SmartNotificationEngine {
         val classified = items.map { item ->
             val combined = "${item.packageName} ${item.appLabel} ${item.title} ${item.body}".lowercase(Locale.ROOT)
             val bodyCombined = "${item.title} ${item.body}"
-            val hasOtp = OTP_PATTERN.containsMatchIn(bodyCombined)
+            val hasOtp = containsOtp(item.title) || containsOtp(item.body) || containsOtp(bodyCombined)
             val hasCardOrApi = CARD_PATTERN.containsMatchIn(bodyCombined) || API_PATTERN.containsMatchIn(bodyCombined)
             val isSensitive = hasOtp || hasCardOrApi
 
@@ -159,10 +163,22 @@ object SmartNotificationEngine {
         return NotificationPriorityBucket.WORK
     }
 
+    internal fun containsOtp(text: String): Boolean =
+        OTP_PATTERN.containsMatchIn(text) ||
+            OTP_BEFORE_KEYWORD_PATTERN.containsMatchIn(text) ||
+            OTP_STANDALONE_PATTERN.matches(text)
+
     internal fun maskSensitiveDigits(body: String): String {
         var out = OTP_PATTERN.replace(body) { match ->
             val digits = match.groupValues[1]
             match.value.replace(digits, "••••••")
+        }
+        out = OTP_BEFORE_KEYWORD_PATTERN.replace(out) { match ->
+            val digits = match.groupValues[1]
+            match.value.replace(digits, "••••••")
+        }
+        if (OTP_STANDALONE_PATTERN.matches(out)) {
+            out = "••••••"
         }
         out = CARD_PATTERN.replace(out) { "•••• •••• ••••" }
         out = API_PATTERN.replace(out) { "[REDACTED_TOKEN]" }

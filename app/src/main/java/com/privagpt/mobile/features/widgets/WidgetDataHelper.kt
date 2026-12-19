@@ -166,14 +166,25 @@ object WidgetDataHelper {
         val captured = PrivaNotificationListenerService.captured.value
             .filter { !PrivacyRedactor.isSensitivePackage(it.packageName, blocked) }
         val top = captured.firstOrNull()
-        val alertLine = if (top == null) strings.getString(R.string.widget_brief_no_alerts)
-        else {
-            val safeTitle = SmartNotificationEngine.maskSensitiveDigits(
-                PrivacyRedactor.redactText(top.title).first.orEmpty()
-            )
-            strings.getString(R.string.widget_brief_alert_count, captured.size, top.appLabel, safeTitle.take(28))
-        }
+        val alertLine = formatDailyBriefAlertLine(
+            count = captured.size,
+            latestAppLabel = top?.appLabel,
+            noAlertsText = strings.getString(R.string.widget_brief_no_alerts),
+            formatWithCountAndApp = { count, app -> strings.getString(R.string.widget_brief_alert_count, count, app) }
+        )
         return alertLine to strings.getString(R.string.widget_brief_files)
+    }
+
+    internal fun formatDailyBriefAlertLine(
+        count: Int,
+        latestAppLabel: String?,
+        noAlertsText: String,
+        formatWithCountAndApp: (Int, String) -> String
+    ): String {
+        if (count <= 0 || latestAppLabel.isNullOrBlank()) return noAlertsText
+        // Home-screen widget preview must expose only alert count and app label — never notification title or body.
+        val safeApp = latestAppLabel.trim().take(32)
+        return formatWithCountAndApp(count, safeApp)
     }
 
     fun refreshAllWidgets(context: Context) {

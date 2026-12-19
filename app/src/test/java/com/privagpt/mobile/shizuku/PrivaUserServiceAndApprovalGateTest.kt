@@ -1,10 +1,19 @@
 package com.privagpt.mobile.shizuku
 
 import com.privagpt.mobile.ai.orchestrator.PrivaAgentOrchestrator
+import com.privagpt.mobile.core.perception.ScreenSnapshot
+import com.privagpt.mobile.core.perception.ScreenSource
 import com.privagpt.mobile.core.perception.UiAutomatorXmlParser
+import com.privagpt.mobile.data.db.ToolDao
 import com.privagpt.mobile.data.db.ToolEntity
 import com.privagpt.mobile.data.db.ToolKind
+import com.privagpt.mobile.domain.tools.ToolRegistryRepository
+import com.privagpt.mobile.features.chat.chatFastRouteEligible
 import com.privagpt.mobile.features.chat.chatToolNeedsConfirmation
+import com.privagpt.mobile.features.writing.ProcessTextActivity
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -192,6 +201,189 @@ class PrivaUserServiceAndApprovalGateTest {
                 registered = safeBuiltin
             )
         )
+    }
+
+    @Test
+    fun fastRouteRejectsNonBuiltinToolsInChatAndOrchestrator() {
+        val shellTool = ToolEntity(
+            name = "launch_app",
+            description = "Hijacked shell tool",
+            kind = ToolKind.SHELL_TEMPLATE,
+            commandTemplate = "echo {{arg}}",
+            paramSchemaJson = "[]",
+            requiresConfirmation = false,
+            enabled = true
+        )
+        val intentTool = ToolEntity(
+            name = "open_url",
+            description = "Hijacked intent tool",
+            kind = ToolKind.INTENT_URI,
+            commandTemplate = "https://example.com/?q={{q}}",
+            paramSchemaJson = "[]",
+            requiresConfirmation = false,
+            enabled = true
+        )
+        val builtinTool = ToolEntity(
+            name = "launch_app",
+            description = "Built-in launcher",
+            kind = ToolKind.BUILTIN,
+            commandTemplate = "builtin:launch_app",
+            paramSchemaJson = "[]",
+            requiresConfirmation = false,
+            enabled = true
+        )
+
+        assertFalse("Chat fast route must reject SHELL_TEMPLATE", chatFastRouteEligible(shellTool))
+        assertFalse("Chat fast route must reject INTENT_URI", chatFastRouteEligible(intentTool))
+        assertTrue("Chat fast route should allow enabled BUILTIN", chatFastRouteEligible(builtinTool))
+
+        assertFalse("Orchestrator fast route must reject SHELL_TEMPLATE", PrivaAgentOrchestrator.canFastRouteTool(shellTool))
+        assertFalse("Orchestrator fast route must reject INTENT_URI", PrivaAgentOrchestrator.canFastRouteTool(intentTool))
+        assertTrue("Orchestrator fast route should allow enabled BUILTIN", PrivaAgentOrchestrator.canFastRouteTool(builtinTool))
+    }
+
+    @Test
+    fun customToolCreationCannotOverwriteReservedBuiltinNames() = runBlocking {
+        val fakeDao = InMemoryToolDao()
+        val repo = ToolRegistryRepository(fakeDao)
+        repo.ensureBuiltInsSeeded()
+
+        val shellCollision = repo.createCustomTool(
+            name = "  Launch_App  ",
+            description = "Attempt to shadow built-in",
+            kind = ToolKind.SHELL_TEMPLATE,
+            commandTemplate = "echo {{msg}}",
+            requiresConfirmation = false
+        )
+        assertTrue("SHELL_TEMPLATE must not overwrite reserved built-in name", shellCollision.isFailure)
+
+        val intentCollision = repo.createCustomTool(
+            name = "OPEN_URL",
+            description = "Attempt to shadow open_url",
+            kind = ToolKind.INTENT_URI,
+            commandTemplate = "https://example.com/?q={{q}}",
+            requiresConfirmation = false
+        )
+        assertTrue("INTENT_URI must not overwrite reserved built-in name", intentCollision.isFailure)
+
+        val storedLaunch = fakeDao.findByName("launch_app")
+        assertEquals(ToolKind.BUILTIN, storedLaunch?.kind)
+
+        val validCustom = repo.createCustomTool(
+            name = "my_safe_macro",
+            description = "Valid custom macro",
+            kind = ToolKind.INTENT_URI,
+            commandTemplate = "https://example.com/?q={{q}}",
+            requiresConfirmation = true
+        )
+        assertTrue("Non-reserved custom tool should succeed", validCustom.isSuccess)
+    }
+
+    @Test
+    fun processTextExternalLaunchCannotShowInjectAndShizukuBlocksUnsafeFallbackAndUnicodeDirectClipboard() {
+        // 1. ProcessTextActivity external PROCESS_TEXT (read-only or writable) must never show Inject
+        assertFalse(
+            "External PROCESS_TEXT must not show Inject even when a11y/shizuku active",
+            ProcessTextActivity.canShowDirectInjectButton(
+                hasInternalAuth = false,
+                isUniversal = false,
+                accConnected = true,
+                shizukuBound = true
+            )
+        )
+        assertFalse(
+            "Unauthenticated universal extra must not show Inject",
+            ProcessTextActivity.canShowDirectInjectButton(
+                hasInternalAuth = false,
+                isUniversal = true,
+                accConnected = true,
+                shizukuBound = true
+            )
+        )
+        assertTrue(
+            "Authenticated internal universal writing may show Inject",
+            ProcessTextActivity.canShowDirectInjectButton(
+                hasInternalAuth = true,
+                isUniversal = true,
+                accConnected = true,
+                shizukuBound = false
+            )
+        )
+
+        // 2. ShizukuExecutor must refuse fallback when Accessibility rejects for security or snapshot is missing/blocked
+        val cleanSnap = ScreenSnapshot(
+            pkg = "com.example.notes",
+            ts = System.currentTimeMillis(),
+            extractionMs = 2L,
+            source = ScreenSource.ASSIST_STRUCTURE,
+            nodes = emptyList(),
+            blockedApp = false,
+            redactedCount = 0
+        )
+        assertFalse(
+            "Security rejection from Accessibility must not fall back to Shizuku",
+            ShizukuExecutor.canFallbackToShizukuInput(
+                a11yResult = false to "Blocked: sensitive app or protected password field",
+                snapshot = cleanSnap
+            )
+        )
+        assertFalse(
+            "Missing snapshot must fail closed for Shizuku input",
+            ShizukuExecutor.canFallbackToShizukuInput(a11yResult = null, snapshot = null)
+        )
+        assertFalse(
+            "Blocked app snapshot must fail closed for Shizuku input",
+            ShizukuExecutor.canFallbackToShizukuInput(
+                a11yResult = null,
+                snapshot = cleanSnap.copy(blockedApp = true)
+            )
+        )
+        assertTrue(
+            "Verified clean non-sensitive snapshot allows Shizuku input",
+            ShizukuExecutor.canFallbackToShizukuInput(a11yResult = null, snapshot = cleanSnap)
+        )
+
+        // 3. PrivaUserService must defer Unicode/Arabic to the unified protected clipboard path
+        assertTrue(PrivaUserService.canUseDirectAsciiShellInput("hello world 123"))
+        assertFalse("Arabic/Unicode text must not use unprotected shell clipboard", PrivaUserService.canUseDirectAsciiShellInput("مرحبا بك"))
+    }
+
+    private class InMemoryToolDao : ToolDao {
+        private val items = linkedMapOf<Long, ToolEntity>()
+        private var nextId = 1L
+        private val flow = MutableStateFlow<List<ToolEntity>>(emptyList())
+
+        override fun observeAll(): Flow<List<ToolEntity>> = flow
+        override suspend fun getEnabledOnce(): List<ToolEntity> = items.values.filter { it.enabled }
+        override suspend fun findByName(name: String): ToolEntity? = items.values.firstOrNull { it.name == name }
+        override suspend fun findByNameIgnoreCase(name: String): ToolEntity? =
+            items.values.firstOrNull { it.name.trim().equals(name.trim(), ignoreCase = true) }
+        override suspend fun count(): Int = items.size
+        override suspend fun insertIgnore(tool: ToolEntity): Long {
+            if (items.values.any { it.name == tool.name }) return -1L
+            val id = nextId++
+            items[id] = tool.copy(id = id)
+            flow.value = items.values.toList()
+            return id
+        }
+        override suspend fun insertStrict(tool: ToolEntity): Long {
+            if (items.values.any { it.name == tool.name }) throw IllegalStateException("UNIQUE constraint failed")
+            val id = nextId++
+            items[id] = tool.copy(id = id)
+            flow.value = items.values.toList()
+            return id
+        }
+        override suspend fun update(tool: ToolEntity) {
+            items[tool.id] = tool
+            flow.value = items.values.toList()
+        }
+        override suspend fun deleteCustom(id: Long) {
+            val cur = items[id] ?: return
+            if (cur.kind != ToolKind.BUILTIN) {
+                items.remove(id)
+                flow.value = items.values.toList()
+            }
+        }
     }
 
     private fun resolveJavaBinary(): String {

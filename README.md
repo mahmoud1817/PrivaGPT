@@ -14,7 +14,7 @@ Use JDK 17, Android SDK Platform 36, and the checked-in Gradle wrapper. The sour
 .\gradlew.bat --no-daemon -PprivaStandalone=true -PprivaOfflineOcr=true :app:compileDebugKotlin :app:compileDebugAndroidTestKotlin :app:testDebugUnitTest
 ```
 
-Current source-only final-polish verification (`WO-01`..`WO-05`): **552/552 JVM unit tests across 155 suites** (0 failures, 0 errors, 0 skips) plus all 4 host Python checks (`check_source_encoding.py`, `check_room_migrations.py`, `check_ranked_fts.py`, `check_chat_placeholder.py`). See [validation](docs/plan/release-validation.md) for the exact split between host-verified source checks and device-pending acceptance.
+Current source-only final-polish verification (`WO-01`..`WO-06`): **566/566 JVM unit tests across 157 suites** (0 failures, 0 errors, 0 skips) plus `:app:lintDebug` and all 4 host Python checks (`check_source_encoding.py`, `check_room_migrations.py`, `check_ranked_fts.py`, `check_chat_placeholder.py`). See [validation](docs/plan/release-validation.md) for the exact split between host-verified source checks and device-pending acceptance.
 
 Use `./gradlew` on macOS or Linux. Set the SDK path and JDK locally. Initial dependency resolution needs network access. The Wrapper targets Gradle 8.14.9 with the official ZIP SHA-256 pinned in `gradle/wrapper/gradle-wrapper.properties`; the prior compatible round used 8.14.3. The host and device checks and test counts for the current round belong in [validation](docs/plan/release-validation.md), not in claims about the distributed APK.
 

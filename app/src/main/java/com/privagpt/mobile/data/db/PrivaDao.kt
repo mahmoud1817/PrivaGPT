@@ -20,14 +20,31 @@ interface ToolDao {
     @Query("SELECT * FROM tools WHERE name = :name LIMIT 1")
     suspend fun findByName(name: String): ToolEntity?
 
+    @Query("SELECT * FROM tools WHERE lower(trim(name)) = lower(trim(:name)) LIMIT 1")
+    suspend fun findByNameIgnoreCase(name: String): ToolEntity?
+
     @Query("SELECT COUNT(*) FROM tools")
     suspend fun count(): Int
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIgnore(tool: ToolEntity): Long
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsert(tool: ToolEntity): Long
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertStrict(tool: ToolEntity): Long
+
+    @Transaction
+    suspend fun upsertCustomTool(tool: ToolEntity): Long {
+        require(tool.kind != ToolKind.BUILTIN) { "Custom tool cannot use BUILTIN kind" }
+        val existing = findByNameIgnoreCase(tool.name)
+        if (existing != null) {
+            if (existing.kind == ToolKind.BUILTIN) {
+                throw IllegalArgumentException("Cannot overwrite built-in tool '${existing.name}'")
+            }
+            update(tool.copy(id = existing.id))
+            return existing.id
+        }
+        return insertStrict(tool)
+    }
 
     @Update
     suspend fun update(tool: ToolEntity)

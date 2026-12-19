@@ -24,6 +24,7 @@ class ScreenTranslateConsentActivity : ComponentActivity() {
         if (result.resultCode == Activity.RESULT_OK && data != null) {
             ScreenTranslateOverlayService.startWithProjection(this, result.resultCode, data)
         } else {
+            ScreenTranslateOverlayService.notifyConsentDeclined(this)
             Toast.makeText(this, "Screen capture consent declined.", Toast.LENGTH_SHORT).show()
         }
         finish()

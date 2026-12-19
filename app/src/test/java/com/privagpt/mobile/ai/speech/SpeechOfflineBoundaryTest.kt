@@ -141,4 +141,47 @@ class SpeechOfflineBoundaryTest {
             wav.delete()
         }
     }
+
+    @Test
+    fun missingSelectedLocalWhisperThrowsErrorInsteadOfSilentCloudFallback() = runBlocking {
+        val wav = File.createTempFile("stt-missing-whisper-", ".wav")
+        try {
+            wav.writeBytes(byteArrayOf(0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00))
+            val networkCalls = AtomicInteger(0)
+            val client = OpenAiCompatibleClient(
+                OkHttpClient.Builder()
+                    .addInterceptor { chain ->
+                        networkCalls.incrementAndGet()
+                        Response.Builder()
+                            .request(chain.request())
+                            .protocol(Protocol.HTTP_1_1)
+                            .code(200)
+                            .message("OK")
+                            .body("""{"text":"should never upload"}""".toResponseBody("application/json".toMediaType()))
+                            .build()
+                    }
+                    .build()
+            )
+            val missingModelPath = File(wav.parentFile, "nonexistent-whisper-ggml-tiny.bin").absolutePath
+            var thrown: Throwable? = null
+            try {
+                SpeechToTextEngine.transcribeCloudIfAllowed(
+                    wav = wav,
+                    languageCode = "ar",
+                    activeAiMode = PreferredAiMode.CLOUD_OPENAI,
+                    firewallBlocked = false,
+                    apiBaseUrl = "https://api.openai.com/v1",
+                    apiKey = "sk-saved-secret-key",
+                    cloudClient = client,
+                    selectedWhisperPath = missingModelPath
+                )
+            } catch (t: Throwable) {
+                thrown = t
+            }
+            assertTrue("Missing selected local Whisper must throw IllegalStateException", thrown is IllegalStateException)
+            assertEquals("Must not silently upload to cloud when selected Whisper model is missing", 0, networkCalls.get())
+        } finally {
+            wav.delete()
+        }
+    }
 }

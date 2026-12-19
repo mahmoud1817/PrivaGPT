@@ -110,6 +110,58 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
+internal data class PendingUnverifiedImageApproval(
+    val captureId: Long,
+    val cloudBaseUrl: String,
+    val visionModel: String
+)
+
+internal fun isScreenTranslateApprovalValid(
+    approval: PendingUnverifiedImageApproval?,
+    currentCaptureId: Long,
+    cloudBaseUrl: String,
+    visionModel: String
+): Boolean {
+    if (approval == null) return false
+    if (approval.captureId != currentCaptureId) return false
+    val approvedOrigin = EndpointOriginPolicy.normalizeOrigin(approval.cloudBaseUrl)
+    val currentOrigin = EndpointOriginPolicy.normalizeOrigin(cloudBaseUrl)
+    if (approvedOrigin.isBlank() || approvedOrigin != currentOrigin) return false
+    return approval.visionModel.trim() == visionModel.trim()
+}
+
+internal fun shouldAbortPostCaptureUpload(
+    localOnlyBlocked: Boolean,
+    postSnap: ScreenSnapshot?
+): Boolean = localOnlyBlocked || (postSnap != null && (postSnap.blockedApp || postSnap.redactedCount > 0))
+
+internal suspend fun runScreenTranslateCaptureGuarded(
+    captureAndValidate: suspend () -> File?,
+    postCaptureCheck: () -> Boolean,
+    upload: suspend (File) -> Unit,
+    cleanupProjection: suspend () -> Unit,
+    onPostCaptureAborted: suspend () -> Unit = {}
+): Boolean {
+    var capturedFile: File? = null
+    return try {
+        val file = captureAndValidate() ?: return false
+        capturedFile = file
+        if (postCaptureCheck()) {
+            file.delete()
+            capturedFile = null
+            onPostCaptureAborted()
+            return false
+        }
+        upload(file)
+        true
+    } finally {
+        capturedFile?.delete()
+        withContext(NonCancellable) {
+            cleanupProjection()
+        }
+    }
+}
+
 internal fun canUploadScreenTranslateImage(
     a11yConnected: Boolean,
     snap: ScreenSnapshot?,
@@ -152,13 +204,15 @@ class ScreenTranslateOverlayService : Service() {
     private var sourceLang by mutableStateOf<String?>(null)
     private var pendingText by mutableStateOf<ReviewedTranslation?>(null)
     private var pendingUnverifiedImage by mutableStateOf<UnverifiedImageDisclosure?>(null)
-    private var unverifiedImageConfirmed by mutableStateOf(false)
+    private var approvedUnverifiedImage by mutableStateOf<PendingUnverifiedImageApproval?>(null)
+    private var captureSequence by mutableStateOf(0L)
     private var needsModelSetup by mutableStateOf(false)
     private data class ReviewedTranslation(
         val mode: CaptureMode, val snapshot: ScreenTranslationResult,
         val source: String?, val cloudBase: String
     )
     private data class UnverifiedImageDisclosure(
+        val captureId: Long,
         val cloudBase: String,
         val visionModel: String
     )
@@ -203,6 +257,14 @@ class ScreenTranslateOverlayService : Service() {
             startForeground(NOTIF_ID, notification)
         }
 
+        if (intent.action == ACTION_CONSENT_DECLINED) {
+            approvedUnverifiedImage = null
+            pendingUnverifiedImage = null
+            cleanupProjection()
+            statusHint = "تم إلغاء إذن التقاط الشاشة"
+            return START_NOT_STICKY
+        }
+
         if (!Settings.canDrawOverlays(this)) {
             Toast.makeText(this, "Enable 'Display over other apps' first.", Toast.LENGTH_LONG).show()
             stopSelf()
@@ -231,6 +293,14 @@ class ScreenTranslateOverlayService : Service() {
                 appOps.startWatchingMode(AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, packageName, overlayPermissionListener)
             }
         }
+        if (intent.action == ACTION_CONSENT_DECLINED) {
+            approvedUnverifiedImage = null
+            pendingUnverifiedImage = null
+            cleanupProjection()
+            statusHint = "تم إلغاء إذن التقاط الشاشة"
+            return START_NOT_STICKY
+        }
+
         if (!Settings.canDrawOverlays(this)) {
             stopSelf()
             return START_NOT_STICKY
@@ -270,14 +340,14 @@ class ScreenTranslateOverlayService : Service() {
             Handler(Looper.getMainLooper())
         )
         virtualDisplay = vd
-        triggerCaptureAndTranslate(CaptureMode.CLOUD_IMAGE)
+        triggerCaptureAndTranslate(CaptureMode.CLOUD_IMAGE, confirmedApproval = approvedUnverifiedImage)
     }
 
     private enum class CaptureMode { DICTIONARY, LOCAL_TEXT, CLOUD_TEXT, GOOGLE, CLOUD_IMAGE }
 
     private fun triggerCaptureAndTranslate(
         mode: CaptureMode,
-        userConfirmedUnverifiedScreen: Boolean = unverifiedImageConfirmed
+        confirmedApproval: PendingUnverifiedImageApproval? = null
     ) {
         if (isWorking) return
         val container = (application as PrivaGptApplication).container
@@ -285,6 +355,7 @@ class ScreenTranslateOverlayService : Service() {
         val cloudBaseUrl = container.keyStore.apiBaseUrl
         val resolvedVisionModel = container.keyStore.cloudModelForRole(ModelRole.VISION, cloudBaseUrl)
             .ifBlank { container.keyStore.apiModel.trim() }
+        val activeCaptureId = confirmedApproval?.captureId ?: ++captureSequence
         expanded = true
         isWorking = true
         result = null
@@ -297,66 +368,95 @@ class ScreenTranslateOverlayService : Service() {
         translateJob = serviceScope.launch {
             try {
                 if (mode == CaptureMode.CLOUD_IMAGE) {
-                    if (PrivacyFirewall.isBlocked()) {
-                        withContext(Dispatchers.Main) {
-                            statusHint = "الوضع المحلي فقط يمنع إرسال صورة الشاشة للسحابة"
-                        }
-                        return@launch
-                    }
-                    val a11y = PrivaAccessibilityService.instance.value
-                    val snap = a11y?.captureSnapshot(
-                        redactSensitive = true,
-                        customBlockedPackages = container.keyStore.customBlockedPackages,
-                        excludeOwnApp = true
-                    )
-                    if (snap != null && (snap.blockedApp || snap.redactedCount > 0)) {
-                        withContext(Dispatchers.Main) { statusHint = "هذا المحتوى محمي ولن يُرسل" }
-                        return@launch
-                    }
-                    if (!canUploadScreenTranslateImage(a11y != null, snap, userConfirmedUnverifiedScreen)) {
-                        withContext(Dispatchers.Main) {
-                            pendingUnverifiedImage = UnverifiedImageDisclosure(
-                                cloudBase = cloudBaseUrl,
-                                visionModel = resolvedVisionModel.ifBlank { "—" }
-                            )
-                            statusHint = "خدمة إمكانية الوصول غير مفعّلة للتحقق من الشاشة"
-                        }
-                        return@launch
-                    }
-                    val profile = container.refreshHardwareProfile()
-                    if (!container.orchestrator.supportsRoleVision(profile)) {
-                        withContext(Dispatchers.Main) { statusHint = "اضبط نموذج رؤية سحابي متوافق الأول" }
-                        return@launch
-                    }
-                    val reader = imageReader
-                    if (mediaProjection == null || reader == null) {
-                        withContext(Dispatchers.Main) {
-                            statusHint = "اختر مشاركة الشاشة كاملةً للترجمة باستخدام صورة الشاشة"
-                            ScreenTranslateConsentActivity.launch(this@ScreenTranslateOverlayService)
-                        }
-                        return@launch
-                    }
-
-                    // Drop queued consent/overlay frames before waiting for a clean current frame.
-                    withContext(Dispatchers.Main) { overlayView?.alpha = 0f }
-                    runCatching { reader.acquireLatestImage()?.close() }
-                    delay(320L)
-                    val file = withTimeoutOrNull(1_200L) {
-                        var captured = captureProjectionJpeg(reader)
-                        while (captured == null) {
-                            delay(40L)
-                            captured = captureProjectionJpeg(reader)
-                        }
-                        captured
-                    }
-                    withContext(Dispatchers.Main) { overlayView?.alpha = 1f }
-                    if (file == null) {
-                        withContext(Dispatchers.Main) { statusHint = "لم تُلتقط صورة للشاشة؛ حاول مجددًا" }
-                        return@launch
-                    }
-
-                    withContext(Dispatchers.Main) { statusHint = "جارٍ قراءة الصورة بالمزوّد السحابي…" }
+                    var awaitingSystemConsent = false
+                    var capturedFile: File? = null
                     try {
+                        if (PrivacyFirewall.isBlocked()) {
+                            withContext(Dispatchers.Main) {
+                                statusHint = "الوضع المحلي فقط يمنع إرسال صورة الشاشة للسحابة"
+                            }
+                            return@launch
+                        }
+                        val a11y = PrivaAccessibilityService.instance.value
+                        val snap = a11y?.captureSnapshot(
+                            redactSensitive = true,
+                            customBlockedPackages = container.keyStore.customBlockedPackages,
+                            excludeOwnApp = true
+                        )
+                        if (snap != null && (snap.blockedApp || snap.redactedCount > 0)) {
+                            withContext(Dispatchers.Main) { statusHint = "هذا المحتوى محمي ولن يُرسل" }
+                            return@launch
+                        }
+                        val validApproval = isScreenTranslateApprovalValid(
+                            approval = confirmedApproval,
+                            currentCaptureId = activeCaptureId,
+                            cloudBaseUrl = cloudBaseUrl,
+                            visionModel = resolvedVisionModel
+                        )
+                        if (!canUploadScreenTranslateImage(a11y != null, snap, validApproval)) {
+                            withContext(Dispatchers.Main) {
+                                pendingUnverifiedImage = UnverifiedImageDisclosure(
+                                    captureId = activeCaptureId,
+                                    cloudBase = cloudBaseUrl,
+                                    visionModel = resolvedVisionModel.ifBlank { "—" }
+                                )
+                                statusHint = "خدمة إمكانية الوصول غير مفعّلة للتحقق من الشاشة"
+                            }
+                            return@launch
+                        }
+                        val pinnedBaseUrl = if (validApproval) confirmedApproval!!.cloudBaseUrl else cloudBaseUrl
+                        val pinnedVisionModel = if (validApproval) confirmedApproval!!.visionModel else resolvedVisionModel
+                        val profile = container.refreshHardwareProfile()
+                        if (!container.orchestrator.supportsRoleVision(profile)) {
+                            withContext(Dispatchers.Main) { statusHint = "اضبط نموذج رؤية سحابي متوافق الأول" }
+                            return@launch
+                        }
+                        val reader = imageReader
+                        if (mediaProjection == null || reader == null) {
+                            awaitingSystemConsent = true
+                            withContext(Dispatchers.Main) {
+                                approvedUnverifiedImage = if (validApproval) confirmedApproval else null
+                                statusHint = "اختر مشاركة الشاشة كاملةً للترجمة باستخدام صورة الشاشة"
+                                ScreenTranslateConsentActivity.launch(this@ScreenTranslateOverlayService)
+                            }
+                            return@launch
+                        }
+
+                        // Drop queued consent/overlay frames before waiting for a clean current frame.
+                        withContext(Dispatchers.Main) { overlayView?.alpha = 0f }
+                        runCatching { reader.acquireLatestImage()?.close() }
+                        delay(320L)
+                        val file = withTimeoutOrNull(1_200L) {
+                            var captured = captureProjectionJpeg(reader)
+                            while (captured == null) {
+                                delay(40L)
+                                captured = captureProjectionJpeg(reader)
+                            }
+                            captured
+                        }
+                        capturedFile = file
+                        withContext(Dispatchers.Main) { overlayView?.alpha = 1f }
+                        if (file == null) {
+                            withContext(Dispatchers.Main) { statusHint = "لم تُلتقط صورة للشاشة؛ حاول مجددًا" }
+                            return@launch
+                        }
+
+                        // Re-check current foreground app after capture to close the TOCTOU window.
+                        val postSnap = PrivaAccessibilityService.instance.value?.captureSnapshot(
+                            redactSensitive = true,
+                            customBlockedPackages = container.keyStore.customBlockedPackages,
+                            excludeOwnApp = true
+                        )
+                        if (shouldAbortPostCaptureUpload(PrivacyFirewall.isBlocked(), postSnap)) {
+                            file.delete()
+                            capturedFile = null
+                            withContext(Dispatchers.Main) {
+                                statusHint = "تغيّرت الشاشة إلى محتوى محمي؛ تم حذف الصورة وإلغاء الإرسال"
+                            }
+                            return@launch
+                        }
+
+                        withContext(Dispatchers.Main) { statusHint = "جارٍ قراءة الصورة بالمزوّد السحابي…" }
                         val raw = collectTranslation(
                             container.orchestrator.runPrompt(
                                 userPrompt = ScreenTranslatorEngine.buildVisionTranslatePrompt(language),
@@ -366,20 +466,24 @@ class ScreenTranslateOverlayService : Service() {
                                 screenshotFile = file,
                                 modeOverride = PreferredAiMode.CLOUD_OPENAI,
                                 modelRole = ModelRole.VISION,
-                                expectedCloudBaseUrl = cloudBaseUrl,
-                                expectedCloudModel = resolvedVisionModel
+                                expectedCloudBaseUrl = pinnedBaseUrl,
+                                expectedCloudModel = pinnedVisionModel
                             )
                         )
                         val lines = raw.lineSequence().filter { it.contains("=>") }.joinToString("\n")
                         val translated = ScreenTranslatorEngine.parseVisionTranslationLines(lines, language)
                         withContext(Dispatchers.Main) {
-                            unverifiedImageConfirmed = false
                             result = translated.takeIf { it.blocks.isNotEmpty() }
                             statusHint = if (result == null) "الصورة مفيهاش نص مقروء في النتيجة" else "تمت قراءة وترجمة الصورة"
                         }
                     } finally {
-                        file.delete()
-                        withContext(Dispatchers.Main) { cleanupProjection() }
+                        capturedFile?.delete()
+                        withContext(Dispatchers.Main.immediate + NonCancellable) {
+                            if (!awaitingSystemConsent) {
+                                approvedUnverifiedImage = null
+                                cleanupProjection()
+                            }
+                        }
                     }
                     return@launch
                 }
@@ -805,15 +909,20 @@ class ScreenTranslateOverlayService : Service() {
                                     )
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Button(onClick = {
+                                            val approval = PendingUnverifiedImageApproval(
+                                                captureId = disclosure.captureId,
+                                                cloudBaseUrl = disclosure.cloudBase,
+                                                visionModel = disclosure.visionModel
+                                            )
                                             pendingUnverifiedImage = null
-                                            unverifiedImageConfirmed = true
-                                            triggerCaptureAndTranslate(CaptureMode.CLOUD_IMAGE, userConfirmedUnverifiedScreen = true)
+                                            approvedUnverifiedImage = approval
+                                            triggerCaptureAndTranslate(CaptureMode.CLOUD_IMAGE, confirmedApproval = approval)
                                         }) {
                                             Text("تأكيد إرسال الصورة")
                                         }
                                         TextButton(onClick = {
                                             pendingUnverifiedImage = null
-                                            unverifiedImageConfirmed = false
+                                            approvedUnverifiedImage = null
                                             statusHint = "تم إلغاء إرسال صورة الشاشة"
                                         }) { Text("إلغاء") }
                                     }
@@ -1034,6 +1143,7 @@ class ScreenTranslateOverlayService : Service() {
         private const val GOOGLE_TRANSLATE_PACKAGE = "com.google.android.apps.translate"
         const val ACTION_START = "com.privagpt.mobile.START_SCREEN_TRANSLATE_OVERLAY"
         const val ACTION_STOP = "com.privagpt.mobile.STOP_SCREEN_TRANSLATE_OVERLAY"
+        const val ACTION_CONSENT_DECLINED = "com.privagpt.mobile.SCREEN_TRANSLATE_CONSENT_DECLINED"
         private const val EXTRA_RESULT_CODE = "result_code"
         private const val EXTRA_DATA_INTENT = "data_intent"
         private const val CHANNEL_ID = "privagpt_active_services"
@@ -1058,6 +1168,17 @@ class ScreenTranslateOverlayService : Service() {
                     putExtra(EXTRA_DATA_INTENT, data)
                 }
             )
+        }
+
+        fun notifyConsentDeclined(context: Context) {
+            if (!_isRunning.value) return
+            runCatching {
+                context.startForegroundService(
+                    Intent(context, ScreenTranslateOverlayService::class.java).apply {
+                        action = ACTION_CONSENT_DECLINED
+                    }
+                )
+            }
         }
 
         fun stop(context: Context) {

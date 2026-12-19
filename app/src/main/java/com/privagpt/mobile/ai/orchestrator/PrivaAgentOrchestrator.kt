@@ -180,7 +180,7 @@ class PrivaAgentOrchestrator(
         val activeTools = if (isLocalPrimary && rawTools.isNotEmpty()) {
             RequestRoutingEngine.filterCompactToolsForLocal(rawTools, userPrompt, hasScreen = screenSnapshot != null)
         } else {
-            rawTools
+            filterToolsForMode(rawTools, isLocalOnly = isLocalPrimary)
         }
 
         val effectiveHistory = if (isLocalPrimary && resetContextBeforeRun && !preserveExplicitHistory) {
@@ -398,8 +398,8 @@ class PrivaAgentOrchestrator(
                 )
                 if (fastCall != null) {
                     val reg = toolRepository.findByName(fastCall.tool)
-                    if (reg != null && reg.enabled) {
-                        if (reg.requiresConfirmation || !autoExecuteSafeTools) {
+                    if (canFastRouteTool(reg)) {
+                        if (!canAutoExecuteTool(autoExecuteSafeTools = autoExecuteSafeTools, blockedByInjectionGuard = false, registered = reg)) {
                             emit(
                                 AgentLoopEvent.ConfirmationRequired(
                                     step = 1,
@@ -414,7 +414,7 @@ class PrivaAgentOrchestrator(
                         emit(AgentLoopEvent.ToolStarted(1, fastCall))
                         val fastRes = executeValidatedToolCall(
                             call = fastCall,
-                            bypassConfirmation = true,
+                            bypassConfirmation = false,
                             modeTag = "${modeTag}_FAST"
                         )
                         emit(AgentLoopEvent.ToolCompleted(1, fastCall, fastRes))
@@ -523,7 +523,7 @@ class PrivaAgentOrchestrator(
                 }
 
                 // An assistant provider may not opt itself into reading a new private screen.
-                if (detectedCalls.any { it.tool == "read_screen" } &&
+                if (detectedCalls.any { isScreenReadingTool(it.tool) } &&
                     (!captureLiveScreen || currentSnapshot == null || route != PreferredAiMode.LOCAL_GGUF)
                 ) {
                     emit(AgentLoopEvent.Error(AppLocale.pick(
@@ -562,7 +562,7 @@ class PrivaAgentOrchestrator(
                 emit(AgentLoopEvent.ToolStarted(step, nextCall))
                 val execResult = executeValidatedToolCall(
                     call = nextCall,
-                    bypassConfirmation = true,
+                    bypassConfirmation = false,
                     modeTag = modeTag
                 )
                 emit(AgentLoopEvent.ToolCompleted(step, nextCall, execResult))
@@ -611,8 +611,7 @@ class PrivaAgentOrchestrator(
     }
 
     private fun formatStepHistory(call: ToolCallRequest, result: ToolExecutionResult): String =
-        "${call.tool}(${call.args.entries.joinToString { "${it.key}=${it.value}" }}) -> " +
-            "${if (result.success) "OK" else "FAIL"}: ${result.output}"
+        formatStepHistoryEntry(call, result)
 
     private fun settleDelayMs(toolName: String): Long = when (toolName) {
         "launch_app", "whatsapp_message", "browser_search", "youtube_search", "open_url" -> 650L
@@ -1081,6 +1080,28 @@ class PrivaAgentOrchestrator(
             "browser_search", "youtube_search", "open_url", "whatsapp_message"
         )
 
+        private val SCREEN_READING_TOOLS = setOf("read_screen")
+
+        internal fun isScreenReadingTool(toolName: String): Boolean =
+            toolName.trim().lowercase(Locale.ROOT) in SCREEN_READING_TOOLS
+
+        internal fun filterToolsForMode(tools: List<ToolEntity>, isLocalOnly: Boolean): List<ToolEntity> =
+            if (isLocalOnly) tools else tools.filterNot { isScreenReadingTool(it.name) }
+
+        internal fun formatStepHistoryEntry(call: ToolCallRequest, result: ToolExecutionResult): String {
+            val normalizedTool = call.tool.trim().lowercase(Locale.ROOT)
+            val status = if (result.success) "OK" else "FAIL"
+            if (normalizedTool == "tap_text" || isScreenReadingTool(normalizedTool)) {
+                return "${call.tool} -> $status"
+            }
+            return "${call.tool}(${call.args.entries.joinToString { "${it.key}=${it.value}" }}) -> $status: ${result.output}"
+        }
+
+        internal fun canFastRouteTool(registered: ToolEntity?): Boolean =
+            registered != null &&
+                registered.enabled &&
+                registered.kind == ToolKind.BUILTIN
+
         internal fun canAutoExecuteTool(
             autoExecuteSafeTools: Boolean,
             blockedByInjectionGuard: Boolean,
@@ -1090,7 +1111,6 @@ class PrivaAgentOrchestrator(
             registered != null &&
             registered.enabled &&
             !registered.requiresConfirmation &&
-            registered.kind != ToolKind.SHELL_TEMPLATE &&
-            registered.kind != ToolKind.INTENT_URI
+            registered.kind == ToolKind.BUILTIN
     }
 }

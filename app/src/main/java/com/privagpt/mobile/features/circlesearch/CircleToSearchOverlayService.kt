@@ -126,6 +126,14 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.io.File
 
+internal data class PendingVisionApproval(
+    val question: String,
+    val cloudHost: String,
+    val cloudBaseUrl: String,
+    val visionModel: String,
+    val selectionId: Long
+)
+
 internal enum class CircleVisionDecision {
     ALLOW_LOCAL,
     BLOCK_LOCAL_ONLY,
@@ -140,13 +148,28 @@ internal data class CircleVisionPlan(
     val expectedCloudModel: String? = null
 )
 
+internal fun isCircleVisionApprovalValid(
+    approval: PendingVisionApproval?,
+    currentSelectionId: Long,
+    cloudBaseUrl: String,
+    visionModel: String
+): Boolean {
+    if (approval == null) return false
+    if (approval.selectionId != currentSelectionId) return false
+    val approvedOrigin = com.privagpt.mobile.core.security.EndpointOriginPolicy.normalizeOrigin(approval.cloudBaseUrl)
+    val currentOrigin = com.privagpt.mobile.core.security.EndpointOriginPolicy.normalizeOrigin(cloudBaseUrl)
+    if (approvedOrigin.isBlank() || approvedOrigin != currentOrigin) return false
+    return approval.visionModel.trim() == visionModel.trim()
+}
+
 internal fun evaluateCircleVisionPrivacyGate(
     useImage: Boolean,
     activeMode: PreferredAiMode,
     localOnlyBlocked: Boolean,
     cloudBaseUrl: String,
     visionModel: String,
-    userConfirmedCloudVision: Boolean
+    approved: PendingVisionApproval? = null,
+    currentSelectionId: Long = 0L
 ): CircleVisionPlan {
     if (localOnlyBlocked) {
         return CircleVisionPlan(
@@ -161,15 +184,21 @@ internal fun evaluateCircleVisionPrivacyGate(
         )
     }
     if (activeMode == PreferredAiMode.HYBRID_LOCAL_CLOUD || activeMode == PreferredAiMode.CLOUD_OPENAI) {
+        val valid = isCircleVisionApprovalValid(
+            approval = approved,
+            currentSelectionId = currentSelectionId,
+            cloudBaseUrl = cloudBaseUrl,
+            visionModel = visionModel
+        )
         return CircleVisionPlan(
-            decision = if (userConfirmedCloudVision) {
+            decision = if (valid) {
                 CircleVisionDecision.ALLOW_CLOUD_PINNED
             } else {
                 CircleVisionDecision.REQUIRE_CLOUD_CONFIRMATION
             },
             effectiveMode = PreferredAiMode.CLOUD_OPENAI,
-            expectedCloudBaseUrl = cloudBaseUrl,
-            expectedCloudModel = visionModel
+            expectedCloudBaseUrl = if (valid) approved?.cloudBaseUrl else cloudBaseUrl,
+            expectedCloudModel = if (valid) approved?.visionModel else visionModel
         )
     }
     return CircleVisionPlan(
@@ -183,13 +212,6 @@ internal fun evaluateCircleVisionPrivacyGate(
  * canvas and the file sent to vision are derived from the same buffer and coordinates.
  */
 class CircleToSearchOverlayService : Service() {
-
-    private data class PendingVisionApproval(
-        val question: String,
-        val cloudHost: String,
-        val cloudBaseUrl: String,
-        val visionModel: String
-    )
 
     private data class DisplayState(val width: Int, val height: Int, val rotation: Int)
     private data class FrozenFrame(val bitmap: Bitmap, val display: DisplayState, val snapshot: ScreenSnapshot?) {
@@ -348,6 +370,7 @@ class CircleToSearchOverlayService : Service() {
         activeActionJob?.cancel()
         cropJob?.cancel()
         cropRevision++
+        pendingVisionApproval = null
         isCropping = false
         croppedCircleFile?.delete()
         strokePoints.clear()
@@ -583,7 +606,7 @@ class CircleToSearchOverlayService : Service() {
     private fun runAiExplainSelection(
         question: String,
         useImage: Boolean,
-        confirmedCloudVision: Boolean = false
+        confirmedApproval: PendingVisionApproval? = null
     ) {
         val container = (application as PrivaGptApplication).container
         pendingVisionApproval = null
@@ -592,6 +615,7 @@ class CircleToSearchOverlayService : Service() {
             return
         }
         val cropFile = if (useImage) croppedCircleFile?.takeIf { it.isFile && it.length() > 0L } else null
+        val currentSelectionId = cropRevision
         // Accessibility labels can change independently of the pixels. Do not mix them into vision requests.
         val selectionText = if (useImage) "" else summary?.combinedText.orEmpty().trim()
         val effectiveQuestion = question.trim()
@@ -615,7 +639,8 @@ class CircleToSearchOverlayService : Service() {
             localOnlyBlocked = PrivacyFirewall.isBlocked(),
             cloudBaseUrl = cloudBaseUrl,
             visionModel = resolvedVisionModel,
-            userConfirmedCloudVision = confirmedCloudVision
+            approved = confirmedApproval,
+            currentSelectionId = currentSelectionId
         )
         when (visionPlan.decision) {
             CircleVisionDecision.BLOCK_LOCAL_ONLY -> {
@@ -628,7 +653,8 @@ class CircleToSearchOverlayService : Service() {
                     question = question,
                     cloudHost = host,
                     cloudBaseUrl = cloudBaseUrl,
-                    visionModel = resolvedVisionModel.ifBlank { "—" }
+                    visionModel = resolvedVisionModel.ifBlank { "—" },
+                    selectionId = currentSelectionId
                 )
                 statusHint = "أكّد إرسال القصاصة إلى $host (${resolvedVisionModel.ifBlank { "—" }})"
                 return
@@ -1127,10 +1153,11 @@ class CircleToSearchOverlayService : Service() {
                                                     Button(
                                                         enabled = !isWorking,
                                                         onClick = {
+                                                            pendingVisionApproval = null
                                                             runAiExplainSelection(
                                                                 question = approval.question,
                                                                 useImage = true,
-                                                                confirmedCloudVision = true
+                                                                confirmedApproval = approval
                                                             )
                                                         }
                                                     ) { Text("تأكيد الإرسال") }

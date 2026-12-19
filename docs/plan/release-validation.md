@@ -366,18 +366,18 @@ See [الإعدادات وأول تشغيل](settings-and-first-launch-ar.md), [
 
 Source archive only. No APK was assembled or signed. The device acceptance lists (clean install, upgrade, RTL/large fonts, keyboard, theme preview, and widgets on Honor) remain open.
 
-### 19 December 2026 · Final-Polish Source Hardening (`WO-01`..`WO-05`, source-only — no signed APK)
+### 19 December 2026 · Final-Polish Source Hardening (`WO-01`..`WO-06`, source-only — no signed APK)
 
 See [MASTER_PLAN.md](../work_orders/MASTER_PLAN.md) and [CHANGELOG_FINAL.md](../work_orders/CHANGELOG_FINAL.md).
 
 #### Source-fixed & Host-verified
 - **Host Gradle command** (JDK 17, Android SDK 36, Gradle Wrapper 8.14.9):
   ```powershell
-  .\gradlew.bat --no-daemon -PprivaStandalone=true -PprivaOfflineOcr=true :app:compileDebugKotlin :app:compileDebugAndroidTestKotlin :app:testDebugUnitTest
+  .\gradlew.bat --no-daemon -PprivaStandalone=true -PprivaOfflineOcr=true :app:compileDebugKotlin :app:compileDebugAndroidTestKotlin :app:testDebugUnitTest :app:lintDebug
   ```
-  Result: **552/552 JVM unit tests passed across 155 suites** (0 failures, 0 errors, 0 skips). Android instrumented test sources compiled (`compileDebugAndroidTestKotlin`), not executed on a physical device. (`:app:lintDebug` and `:app:assembleRelease` R8 builds for Preview and default packages were verified in `WO-04`.)
+  Result: **566/566 JVM unit tests passed across 157 suites** (0 failures, 0 errors, 0 skips) and `:app:lintDebug` passed. Android instrumented test sources compiled (`compileDebugAndroidTestKotlin`), not executed on a physical device. (`:app:assembleRelease` R8 builds for Preview and default packages were verified in `WO-04`.)
 - **Host Python checks (4/4 PASS):**
-  - `python docs/plan/checks/check_source_encoding.py` — PASS (`app/src/main/java`: 323 files, `app/src/test`: 155 files; strict UTF-8, zero raw mojibake).
+  - `python docs/plan/checks/check_source_encoding.py` — PASS (`app/src/main/java`: 323 files, `app/src/test`: 157 files; strict UTF-8, zero raw mojibake).
   - `python docs/plan/checks/check_room_migrations.py` — PASS (`1 → 6`, `2 → 6`, `3 → 6`, `4 → 6`, `5 → 6`: schema parity, vocalized Arabic FTS4 rebuild, retained rows, foreign keys and cascade).
   - `python docs/plan/checks/check_ranked_fts.py` — PASS (relevance before LIMIT, Arabic `unicode61` punctuation/tashkeel/hamza/bare-stem recall behind 100 decoys, duplicate dedup).
   - `python docs/plan/checks/check_chat_placeholder.py` — PASS (8 conditional DAO SQL cleanup cases).

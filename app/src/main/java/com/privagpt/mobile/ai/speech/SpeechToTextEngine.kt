@@ -41,8 +41,11 @@ class SpeechToTextEngine(
         }
     }
 
+    private fun configuredWhisperPath(): String? =
+        keyStore.selectedWhisperModelPath.trim().takeIf { it.isNotBlank() }
+
     private fun localWhisperPath(): String? =
-        keyStore.selectedWhisperModelPath.takeIf { it.isNotBlank() && File(it).exists() }
+        configuredWhisperPath()?.takeIf { File(it).isFile }
 
     fun isAvailable(): Boolean = localWhisperPath() != null || keyStore.apiKey.isNotBlank()
 
@@ -66,7 +69,11 @@ class SpeechToTextEngine(
 
     suspend fun transcribe(wav: File, languageCode: String? = null): String = mutex.withLock {
         withContext(Dispatchers.IO) {
-            val local = localWhisperPath()
+            val configured = configuredWhisperPath()
+            if (configured != null && !File(configured).isFile) {
+                throw IllegalStateException("Selected local Whisper model is missing on disk.")
+            }
+            val local = configured?.takeIf { File(it).isFile }
             val raw = try {
                 when {
                     local != null -> {
@@ -85,7 +92,12 @@ class SpeechToTextEngine(
                         baseUrl = keyStore.apiBaseUrl,
                         apiKey = keyStore.apiKey,
                         wavFile = wav,
-                        languageHint = languageCode
+                        languageHint = languageCode,
+                        model = if (com.privagpt.mobile.core.security.GeminiStudioEndpoint.isGoogleOrigin(keyStore.apiBaseUrl)) {
+                            keyStore.apiModel.trim()
+                        } else {
+                            ""
+                        }
                     ).getOrDefault("")
                     else -> ""
                 }
@@ -126,8 +138,13 @@ class SpeechToTextEngine(
             firewallBlocked: Boolean,
             apiBaseUrl: String,
             apiKey: String,
-            cloudClient: OpenAiCompatibleClient
+            cloudClient: OpenAiCompatibleClient,
+            selectedWhisperPath: String = ""
         ): String {
+            val configured = selectedWhisperPath.trim()
+            if (configured.isNotBlank() && !File(configured).isFile) {
+                throw IllegalStateException("Selected local Whisper model is missing on disk.")
+            }
             if (!canUseCloudSpeech(activeAiMode, firewallBlocked, apiKey)) return ""
             val raw = try {
                 cloudClient.transcribeWavAudio(

@@ -66,6 +66,16 @@ class ToolRegistryRepository(private val toolDao: ToolDao) {
         if (normalizedName.isBlank()) {
             return Result.failure(IllegalArgumentException("Tool name must contain alphanumeric characters"))
         }
+        if (kind != ToolKind.SHELL_TEMPLATE && kind != ToolKind.INTENT_URI) {
+            return Result.failure(IllegalArgumentException("Custom tool kind must be SHELL_TEMPLATE or INTENT_URI"))
+        }
+        if (isReservedBuiltInName(name) || isReservedBuiltInName(normalizedName)) {
+            return Result.failure(IllegalArgumentException("Tool name '$normalizedName' is reserved for a built-in tool"))
+        }
+        val existing = toolDao.findByNameIgnoreCase(normalizedName)
+        if (existing != null && existing.kind == ToolKind.BUILTIN) {
+            return Result.failure(IllegalArgumentException("Cannot overwrite built-in tool '${existing.name}'"))
+        }
         if (kind == ToolKind.SHELL_TEMPLATE) {
             ShellSanitizer.validateTemplate(commandTemplate).onFailure { return Result.failure(it) }
         } else if (commandTemplate.isBlank()) {
@@ -87,7 +97,7 @@ class ToolRegistryRepository(private val toolDao: ToolDao) {
             requiresConfirmation = requiresConfirmation,
             enabled = true
         )
-        return Result.success(toolDao.upsert(entity))
+        return runCatching { toolDao.upsertCustomTool(entity) }
     }
 
     suspend fun setEnabled(tool: ToolEntity, enabled: Boolean) {
@@ -364,5 +374,15 @@ class ToolRegistryRepository(private val toolDao: ToolDao) {
                 enabled = false
             )
         )
+
+        val RESERVED_BUILT_IN_NAMES: Set<String> = BUILT_IN_TOOLS
+            .map { it.name.trim().lowercase(Locale.ROOT) }
+            .toSet()
+
+        fun isReservedBuiltInName(rawName: String): Boolean {
+            val trimmed = rawName.trim().lowercase(Locale.ROOT)
+            val normalized = trimmed.replace(Regex("[^a-z0-9_]+"), "_").trim('_')
+            return trimmed in RESERVED_BUILT_IN_NAMES || normalized in RESERVED_BUILT_IN_NAMES
+        }
     }
 }

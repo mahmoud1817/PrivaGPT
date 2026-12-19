@@ -47,6 +47,6 @@
     <string name="widget_battery_temperature">%1$s • %2$.1f °م</string>
     <string name="widget_battery_with_engine">%1$s • %2$s</string>
     <string name="widget_engine_unknown">المحرك غير محدد</string>
-    <string name="widget_brief_alert_count">🔔 %1$d • الأحدث: %2$s: %3$s</string>
+    <string name="widget_brief_alert_count">🔔 %1$d • الأحدث: %2$s</string>
     <string name="language_follow_system">اتبع لغة النظام</string>
 </resources>

@@ -255,35 +255,19 @@ class PrivaAccessibilityService : AccessibilityService() {
         val roots = getCandidateRoots(excludeOwnApp = excludeOwnApp)
         if (roots.isEmpty()) return false to "No active UI window found"
 
+        val customBlocked = currentCustomBlockedPackages()
+        val rootPackages = roots.mapNotNull { it.packageName?.toString()?.takeIf { pkg -> pkg.isNotBlank() } }
+        if (isTapTextBlockedPackage(rootPackages, customBlocked)) {
+            return false to formatTapTextResult(found = false, success = false, viaGesture = false, blocked = true)
+        }
+
         val matches = mutableListOf<NodeCandidate>()
         for (root in roots) {
             collectMatchingNodes(root, cleanNeedle, matches)
         }
 
         if (matches.isEmpty()) {
-            val customBlocked = currentCustomBlockedPackages()
-            val rootPkg = roots.first().packageName?.toString().orEmpty()
-            if (PrivacyRedactor.isSensitivePackage(rootPkg, customBlocked)) {
-                return false to "No UI element matching '$cleanNeedle' (protected screen)"
-            }
-            val preview = ArrayList<ScreenNode>(24)
-            collectScreenNodes(roots.first(), preview)
-            val safeSnapshot = PrivacyRedactor.redactSnapshot(
-                ScreenSnapshot(
-                    pkg = rootPkg.ifBlank { "unknown" },
-                    ts = System.currentTimeMillis(),
-                    extractionMs = 0L,
-                    source = ScreenSource.ASSIST_STRUCTURE,
-                    nodes = preview
-                ),
-                enabled = true,
-                customBlockedPackages = customBlocked
-            )
-            if (safeSnapshot.blockedApp) {
-                return false to "No UI element matching '$cleanNeedle' (protected screen)"
-            }
-            val labels = safeSnapshot.nodes.mapNotNull { it.text ?: it.desc }.distinct().take(10)
-            return false to "No UI element matching '$cleanNeedle'. Visible: ${labels.joinToString(", ")}"
+            return false to formatTapTextResult(found = false, success = false, viaGesture = false, blocked = false)
         }
 
         val best = matches.sortedWith(
@@ -292,16 +276,15 @@ class PrivaAccessibilityService : AccessibilityService() {
                 .thenByDescending { it.isClickableOrHasClickableParent }
         ).first()
 
-        val label = best.label.ifBlank { cleanNeedle }
         val targetToClick = best.clickableTarget ?: best.node
         if (targetToClick.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-            return true to "Clicked '$label' at (${best.bounds.centerX()}, ${best.bounds.centerY()})"
+            return true to formatTapTextResult(found = true, success = true, viaGesture = false, blocked = false)
         }
         val gestured = tapCoordinates(best.bounds.centerX(), best.bounds.centerY())
         return if (gestured) {
-            true to "Tapped '$label' via gesture at (${best.bounds.centerX()}, ${best.bounds.centerY()})"
+            true to formatTapTextResult(found = true, success = true, viaGesture = true, blocked = false)
         } else {
-            false to "Failed clicking '$label' at (${best.bounds.centerX()}, ${best.bounds.centerY()})"
+            false to formatTapTextResult(found = true, success = false, viaGesture = false, blocked = false)
         }
     }
 
@@ -772,6 +755,7 @@ class PrivaAccessibilityService : AccessibilityService() {
         out: MutableList<NodeCandidate>
     ) {
         if (!node.isVisibleToUser) return
+        if (node.isPassword || (Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive)) return
         val rect = Rect()
         node.getBoundsInScreen(rect)
         if (rect.width() > 0 && rect.height() > 0) {
@@ -864,5 +848,25 @@ class PrivaAccessibilityService : AccessibilityService() {
 
         private val _isConnected = MutableStateFlow(false)
         val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
+
+        internal fun isTapTextBlockedPackage(
+            rootPackages: List<String>,
+            customBlocked: Set<String>
+        ): Boolean = rootPackages.any { pkg ->
+            pkg.isNotBlank() && PrivacyRedactor.isSensitivePackage(pkg, customBlocked)
+        }
+
+        internal fun formatTapTextResult(
+            found: Boolean,
+            success: Boolean,
+            viaGesture: Boolean,
+            blocked: Boolean
+        ): String = when {
+            blocked -> "Blocked on protected screen"
+            !found -> "No matching UI element found"
+            success && viaGesture -> "Tapped matching UI element via gesture"
+            success -> "Clicked matching UI element"
+            else -> "Failed clicking matching UI element"
+        }
     }
 }

@@ -83,7 +83,8 @@ internal object SubtitleInference {
                 baseUrl = keys.apiBaseUrl,
                 apiKey = keys.apiKey,
                 wav = wav,
-                sourceCode = sourceCode
+                sourceCode = sourceCode,
+                configuredModel = keys.apiModel
             )
         }
     }
@@ -93,15 +94,22 @@ internal object SubtitleInference {
         baseUrl: String,
         apiKey: String,
         wav: File,
-        sourceCode: String?
+        sourceCode: String?,
+        configuredModel: String = ""
     ): String {
         check(apiKey.isNotBlank()) { "مفتاح الـAPI غير متاح." }
+        val explicitAudioModel = if (com.privagpt.mobile.core.security.GeminiStudioEndpoint.isGoogleOrigin(baseUrl)) {
+            configuredModel.trim()
+        } else {
+            ""
+        }
         return TranscriptCleaner.clean(
             cloudClient.transcribeWavAudio(
                 baseUrl = baseUrl,
                 apiKey = apiKey,
                 wavFile = wav,
-                languageHint = sourceCode
+                languageHint = sourceCode,
+                model = explicitAudioModel
             ).getOrThrow()
         )
     }

@@ -728,8 +728,8 @@ class ChatController(
                         ?: ActionIntentClassifier.tryFastDeterministicRoute(prompt)
                     if (fastCall != null) {
                         val reg = toolRepository.findByName(fastCall.tool)
-                        if (reg != null && reg.enabled) {
-                            if (reg.requiresConfirmation || fastCall.tool == "whatsapp_message" || !keyStore.autoExecuteSafeTools) {
+                        if (chatFastRouteEligible(reg)) {
+                            if (chatToolNeedsConfirmation(keyStore.autoExecuteSafeTools, fastCall.tool, reg)) {
                                 val argsSummary = fastCall.args.entries.joinToString(", ") { "${it.key}=${it.value}" }
                                 val confirmText = AppLocale.pick(
                                     "مطلوب تأكيدك قبل تنفيذ الإجراء الحساس:\n• ${fastCall.tool}($argsSummary)",
@@ -752,7 +752,7 @@ class ChatController(
                             _chatStatus.value = AppLocale.pick("جارٍ تنفيذ ${fastCall.tool}...", "Executing ${fastCall.tool}...")
                             val execRes = orchestrator.executeValidatedToolCall(
                                 call = fastCall,
-                                bypassConfirmation = true,
+                                bypassConfirmation = false,
                                 modeTag = "CHAT_FAST"
                             )
                             val statusPrefix = if (execRes.success) "✅" else "⚠️"
@@ -951,6 +951,15 @@ class ChatController(
                             val finalContent = if (document == null && ev.toolCalls.isNotEmpty()) {
                                 val execNotes = mutableListOf<String>()
                                 for (call in ev.toolCalls) {
+                                    if (isChatToolBlockedForMode(activeMode, call.tool)) {
+                                        execNotes.add(
+                                            AppLocale.pick(
+                                                "⛔ [${call.tool}]: أدوات قراءة الشاشة محجوبة في وضع السحابة لحماية خصوصيتك.",
+                                                "⛔ [${call.tool}]: Screen-reading tools are blocked in Cloud mode to protect your privacy."
+                                            )
+                                        )
+                                        continue
+                                    }
                                     val reg = toolRepository.findByName(call.tool)
                                     val needsConfirm = chatToolNeedsConfirmation(
                                         autoExecuteSafeTools = keyStore.autoExecuteSafeTools,
@@ -975,7 +984,8 @@ class ChatController(
                                             modeTag = "CHAT"
                                         )
                                         val mark = if (r.success) "✅" else "⚠️"
-                                        execNotes.add("$mark [${call.tool} • ${r.latencyMs}ms]: ${r.output}")
+                                        val safeOutput = sanitizeChatToolOutput(activeMode, call.tool, r)
+                                        execNotes.add("$mark [${call.tool} • ${r.latencyMs}ms]: $safeOutput")
                                     }
                                 }
                                 buildString {
@@ -1388,6 +1398,24 @@ class ChatController(
     }
 }
 
+internal fun isChatToolBlockedForMode(mode: PreferredAiMode, toolName: String): Boolean =
+    mode != PreferredAiMode.LOCAL_GGUF && PrivaAgentOrchestrator.isScreenReadingTool(toolName)
+
+internal fun sanitizeChatToolOutput(
+    mode: PreferredAiMode,
+    toolName: String,
+    result: com.privagpt.mobile.shizuku.ToolExecutionResult
+): String {
+    val normalized = toolName.trim().lowercase(java.util.Locale.ROOT)
+    if (normalized == "tap_text" || (mode != PreferredAiMode.LOCAL_GGUF && PrivaAgentOrchestrator.isScreenReadingTool(normalized))) {
+        return if (result.success) "OK" else "FAIL"
+    }
+    return result.output
+}
+
+internal fun chatFastRouteEligible(registered: ToolEntity?): Boolean =
+    registered != null && registered.enabled && registered.kind == ToolKind.BUILTIN
+
 internal fun chatToolNeedsConfirmation(
     autoExecuteSafeTools: Boolean,
     toolName: String,
@@ -1395,6 +1423,5 @@ internal fun chatToolNeedsConfirmation(
 ): Boolean = !autoExecuteSafeTools ||
     registered == null ||
     registered.requiresConfirmation ||
-    registered.kind == ToolKind.SHELL_TEMPLATE ||
-    registered.kind == ToolKind.INTENT_URI ||
+    registered.kind != ToolKind.BUILTIN ||
     toolName == "whatsapp_message"

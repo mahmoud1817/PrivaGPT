@@ -114,7 +114,7 @@ class LiveSubtitleEngineTest {
             OpenAiCompatibleClient.resolveFastRealtimeAudioModel(openRouterBase, "google/gemini-2.5-flash")
         )
         assertEquals(
-            OpenAiCompatibleClient.GEMINI_FALLBACK_MODEL,
+            "",
             OpenAiCompatibleClient.resolveFastRealtimeAudioModel("https://generativelanguage.googleapis.com/v1beta/openai", "")
         )
 
