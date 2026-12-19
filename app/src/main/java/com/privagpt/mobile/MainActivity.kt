@@ -69,6 +69,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
 import com.privagpt.mobile.ui.theme.LocalThemeSpec
 import com.privagpt.mobile.ui.theme.PrivaCrimson
+import com.privagpt.mobile.ui.theme.onAccentColor
 import com.privagpt.mobile.ui.theme.PrivaGptTheme
 import com.privagpt.mobile.ui.theme.PrivaIcons
 import com.privagpt.mobile.ui.theme.ThemeBackdrop
@@ -206,9 +207,11 @@ class MainActivity : ComponentActivity() {
                         topBar = {
                             Column(Modifier.fillMaxWidth().statusBarsPadding().privaAdaptiveResize()) {
                                 if (agentStatus.isRunning) {
+                                    val bannerBg = PrivaCrimson
+                                    val bannerFg = onAccentColor(bannerBg)
                                     Surface(
-                                        color = PrivaCrimson,
-                                        contentColor = Color.White,
+                                        color = bannerBg,
+                                        contentColor = bannerFg,
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Row(
@@ -249,8 +252,8 @@ class MainActivity : ComponentActivity() {
                                             }
                                             Button(
                                                 colors = ButtonDefaults.buttonColors(
-                                                    containerColor = Color.White,
-                                                    contentColor = PrivaCrimson
+                                                    containerColor = bannerFg,
+                                                    contentColor = bannerBg
                                                 ),
                                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                                 onClick = { AgentExecutionMonitor.triggerEmergencyStop("Stopped from app banner") }

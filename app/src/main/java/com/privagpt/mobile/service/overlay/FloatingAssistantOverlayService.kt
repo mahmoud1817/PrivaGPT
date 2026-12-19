@@ -165,16 +165,18 @@ class FloatingAssistantOverlayService : Service() {
                     }
                     // Hide only the Assistant shortcut. Keep a running agent's STOP control reachable.
                     if (voiceShortcut && !shortcutsEnabled && !agentStatus.isRunning) return@PrivaGptTheme
+                    val activeBg = PrivaCrimson
+                    val activeFg = com.privagpt.mobile.ui.theme.onAccentColor(activeBg)
                     Surface(
                         shape = RoundedCornerShape(24.dp),
                         shadowElevation = 10.dp,
                         color = if (agentStatus.isRunning) {
-                            PrivaCrimson.copy(alpha = 0.94f)
+                            activeBg.copy(alpha = 0.96f)
                         } else {
                             MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
                         },
                         contentColor = if (agentStatus.isRunning) {
-                            androidx.compose.ui.graphics.Color.White
+                            activeFg
                         } else {
                             MaterialTheme.colorScheme.onSurface
                         },
@@ -221,8 +223,8 @@ class FloatingAssistantOverlayService : Service() {
                                     }
                                     Button(
                                         colors = ButtonDefaults.buttonColors(
-                                            containerColor = androidx.compose.ui.graphics.Color.White,
-                                            contentColor = PrivaCrimson
+                                            containerColor = activeFg,
+                                            contentColor = activeBg
                                         ),
                                         contentPadding = androidx.compose.foundation.layout.PaddingValues(
                                             horizontal = 12.dp,

@@ -12,7 +12,8 @@ enum class MacroStepKind(val labelAr: String) {
     OPEN_SETTINGS_PANEL("فتح صفحة إعدادات الهاتف"),
     RAM_BOOST_SAFE("تحرير ذاكرة الوصول العشوائي عبر Shizuku"),
     CLEAR_CLIPBOARD("مسح الحافظة للخصوصية"),
-    SPEAK_TTS("تنبيه صوتي")
+    SPEAK_TTS("تنبيه صوتي"),
+    SEND_WHATSAPP_MESSAGE("تجهيز رسالة واتساب بضغطة واحدة")
 }
 
 @Keep

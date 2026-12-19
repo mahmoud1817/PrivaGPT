@@ -49,6 +49,7 @@ data class EngineConfigUiState(
     val subtitleLanguage: String = "Arabic",
     val redactSensitive: Boolean = true,
     val autoExecuteSafeTools: Boolean = true,
+    val globalAutoApproveAllActions: Boolean = false,
     val statelessFreshContext: Boolean = true,
     val ragTestResults: List<RagMatch> = emptyList(),
     val feedbackMessage: String? = null,
@@ -197,6 +198,7 @@ class EngineController(
             subtitleLanguage = ks.targetSubtitleLanguage,
             redactSensitive = ks.redactSensitiveNodes,
             autoExecuteSafeTools = ks.autoExecuteSafeTools,
+            globalAutoApproveAllActions = ks.globalAutoApproveAllActions,
             statelessFreshContext = ks.statelessFreshContext,
             localRoleModels = localRoleModels(),
             cloudRoleModels = cloudRoleModels(),
@@ -653,6 +655,18 @@ class EngineController(
     fun setAutoExecuteSafeTools(enabled: Boolean) {
         container.keyStore.autoExecuteSafeTools = enabled
         _engineConfig.update { it.copy(autoExecuteSafeTools = enabled) }
+    }
+
+    fun setGlobalAutoApproveAllActions(enabled: Boolean) {
+        container.keyStore.globalAutoApproveAllActions = enabled
+        container.keyStore.whatsappAutoApproveSend = enabled
+        if (enabled) container.keyStore.autoExecuteSafeTools = true
+        _engineConfig.update {
+            it.copy(
+                globalAutoApproveAllActions = enabled,
+                autoExecuteSafeTools = if (enabled) true else it.autoExecuteSafeTools
+            )
+        }
     }
 
     fun setStatelessFreshContext(enabled: Boolean) {

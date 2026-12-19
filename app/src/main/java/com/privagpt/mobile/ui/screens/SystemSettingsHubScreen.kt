@@ -331,8 +331,9 @@ internal fun SystemSettingsHubScreen(
                     expanded = expandAppearance,
                     onToggle = { expandAppearance = !expandAppearance }
                 ) {
+                    val currentMode = LocalThemeMode.current
                     Text(
-                        tr("الثيم", "Theme Mode"),
+                        tr("وضع الإضاءة", "Display Mode"),
                         style = MaterialTheme.typography.labelLarge,
                         color = cyan
                     )
@@ -341,20 +342,20 @@ internal fun SystemSettingsHubScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         FilterChip(
-                            selected = theme != DAYLIGHT && theme != SYSTEM_AUTO,
-                            onClick = { setInterfaceTheme(ctx, EMERALD) },
+                            selected = currentMode == THEME_MODE_DARK,
+                            onClick = { setInterfaceThemeMode(ctx, THEME_MODE_DARK) },
                             modifier = Modifier.weight(1f),
                             label = { Text(tr("داكن", "Dark"), maxLines = 1) }
                         )
                         FilterChip(
-                            selected = theme == DAYLIGHT,
-                            onClick = { setInterfaceTheme(ctx, DAYLIGHT) },
+                            selected = currentMode == THEME_MODE_LIGHT,
+                            onClick = { setInterfaceThemeMode(ctx, THEME_MODE_LIGHT) },
                             modifier = Modifier.weight(1f),
                             label = { Text(tr("فاتح", "Light"), maxLines = 1) }
                         )
                         FilterChip(
-                            selected = theme == SYSTEM_AUTO,
-                            onClick = { setInterfaceTheme(ctx, SYSTEM_AUTO) },
+                            selected = currentMode == THEME_MODE_AUTO,
+                            onClick = { setInterfaceThemeMode(ctx, THEME_MODE_AUTO) },
                             modifier = Modifier.weight(1f),
                             label = { Text(tr("تلقائي", "Auto"), maxLines = 1) }
                         )
@@ -839,7 +840,31 @@ internal fun SystemSettingsHubScreen(
                     when (current) {
                         SettingsPage.LANGUAGE -> LanguageChoices(language, isArabicUi()) { setInterfaceLanguage(ctx, it) }
                         SettingsPage.APPEARANCE -> {
+                            val currentMode = LocalThemeMode.current
                             Text(tr("تُطبّق اختياراتك فورًا وتُحفظ على الجهاز.", "Changes apply immediately and are saved on this device."))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilterChip(
+                                    selected = currentMode == THEME_MODE_DARK,
+                                    onClick = { setInterfaceThemeMode(ctx, THEME_MODE_DARK) },
+                                    modifier = Modifier.weight(1f),
+                                    label = { Text(tr("داكن", "Dark"), maxLines = 1) }
+                                )
+                                FilterChip(
+                                    selected = currentMode == THEME_MODE_LIGHT,
+                                    onClick = { setInterfaceThemeMode(ctx, THEME_MODE_LIGHT) },
+                                    modifier = Modifier.weight(1f),
+                                    label = { Text(tr("فاتح", "Light"), maxLines = 1) }
+                                )
+                                FilterChip(
+                                    selected = currentMode == THEME_MODE_AUTO,
+                                    onClick = { setInterfaceThemeMode(ctx, THEME_MODE_AUTO) },
+                                    modifier = Modifier.weight(1f),
+                                    label = { Text(tr("تلقائي", "Auto"), maxLines = 1) }
+                                )
+                            }
                             ThemeChoices(theme) { setInterfaceTheme(ctx, it) }
                             val reduceLabel = tr("تقليل الحركة", "Reduce motion")
                             Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer) {

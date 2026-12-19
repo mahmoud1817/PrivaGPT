@@ -124,6 +124,13 @@ fun MacroRoutinesScreen(onBack: () -> Unit) {
                         runCatching { ctx.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                         logs += "⚙️ فتح الإعدادات"
                     }
+                    MacroStepKind.SEND_WHATSAPP_MESSAGE -> {
+                        val parts = step.param.split("|", limit = 2)
+                        val target = parts.getOrNull(0).orEmpty().trim()
+                        val msg = parts.getOrNull(1).orEmpty().trim()
+                        val res = com.privagpt.mobile.features.directchat.WhatsAppSendMacro.prepare(ctx, target, msg)
+                        logs += "${if (res.success) "✓" else "⚠️"} واتساب: ${res.message}"
+                    }
                 }
             }
             executionLog = logs.joinToString("\n")

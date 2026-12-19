@@ -258,7 +258,7 @@ fun AudioReaderScreen(onBack: () -> Unit) {
                     Button(
                         modifier = Modifier.weight(1f),
                         enabled = ttsReady && sentences.isNotEmpty(),
-                        colors = if (isPlaying) ButtonDefaults.buttonColors(containerColor = PrivaCrimson) else ButtonDefaults.buttonColors(),
+                        colors = if (isPlaying) ButtonDefaults.buttonColors(containerColor = PrivaCrimson, contentColor = com.privagpt.mobile.ui.theme.onAccentColor(PrivaCrimson)) else ButtonDefaults.buttonColors(),
                         onClick = {
                             if (isPlaying) {
                                 stopReading()

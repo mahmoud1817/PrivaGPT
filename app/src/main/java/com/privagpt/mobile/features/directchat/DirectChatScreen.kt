@@ -1,10 +1,13 @@
 package com.privagpt.mobile.features.directchat
 
 import android.Manifest
+import android.app.AlarmManager
+import android.app.TimePickerDialog
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -61,6 +64,7 @@ import com.privagpt.mobile.ai.speech.InAppSpeechController
 import com.privagpt.mobile.ai.speech.rememberInAppSpeechSession
 import com.privagpt.mobile.service.accessibility.PrivaAccessibilityService
 import com.privagpt.mobile.ui.components.ToolTopBar
+import com.privagpt.mobile.ui.components.VoiceMicBar
 import com.privagpt.mobile.ui.theme.PrivaAmber
 import com.privagpt.mobile.ui.theme.PrivaCrimson
 import com.privagpt.mobile.ui.theme.PrivaCyan
@@ -78,14 +82,14 @@ import java.util.UUID
 private const val KEY_RECENT = "recent_json"
 
 @Composable
-fun DirectChatScreen(onBack: () -> Unit) {
+fun DirectChatScreen(onBack: () -> Unit, initialTab: Int = 0) {
     val ctx = LocalContext.current
     val container = remember { (ctx.applicationContext as PrivaGptApplication).container }
     val prefs = remember { ctx.getSharedPreferences(WhatsAppAutomationManager.PREFS_NAME, Context.MODE_PRIVATE) }
     val scope = rememberCoroutineScope()
     val a11yConnected by PrivaAccessibilityService.isConnected.collectAsState()
 
-    var activeTab by remember { mutableIntStateOf(0) } // 0=Voice/Contact, 1=Schedule/Automation, 2=Direct Phone/Telegram
+    var activeTab by remember { mutableIntStateOf(initialTab) } // 0=Voice/Contact, 1=Schedule/Automation, 2=Direct Phone/Telegram
     var countryDial by remember { mutableStateOf("20") }
     var hasContactsPerm by remember { mutableStateOf(WhatsAppAutomationManager.hasContactsPermission(ctx)) }
 
@@ -94,13 +98,41 @@ fun DirectChatScreen(onBack: () -> Unit) {
     var contactQuery by remember { mutableStateOf("") }
     var selectedContact by remember { mutableStateOf<ContactPhoneMatch?>(null) }
     var messageDraft by remember { mutableStateOf("السلام عليكم") }
-    var autoClickSend by remember { mutableStateOf(true) }
+    var autoClickSend by remember {
+        mutableStateOf(container.keyStore.globalAutoApproveAllActions || container.keyStore.whatsappAutoApproveSend)
+    }
     var statusBanner by remember { mutableStateOf<String?>(null) }
 
+    fun setAutoApproveSend(enabled: Boolean) {
+        autoClickSend = enabled
+        container.keyStore.whatsappAutoApproveSend = enabled
+        container.keyStore.globalAutoApproveAllActions = enabled
+    }
+
     // Tab 1 Scheduler State
-    var delayMinutes by remember { mutableIntStateOf(15) }
+    var delayMinutes by remember { mutableIntStateOf(1) }
+    var customTriggerMs by remember { mutableStateOf<Long?>(null) }
     var repeatDaily by remember { mutableStateOf(false) }
     var scheduledList by remember { mutableStateOf(WhatsAppAutomationManager.loadScheduled(ctx)) }
+    val canExactAlarms = remember {
+        val am = ctx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am?.canScheduleExactAlarms() == true
+    }
+
+    fun computeScheduledTriggerMs(): Long {
+        customTriggerMs?.let { return it }
+        return if (delayMinutes == -900) {
+            Calendar.getInstance().apply {
+                add(Calendar.DAY_OF_YEAR, 1)
+                set(Calendar.HOUR_OF_DAY, 9)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+        } else {
+            System.currentTimeMillis() + delayMinutes.coerceAtLeast(1) * 60_000L
+        }
+    }
 
     // Tab 2 Direct Number / Telegram State
     var phoneInput by remember { mutableStateOf("") }
@@ -168,16 +200,25 @@ fun DirectChatScreen(onBack: () -> Unit) {
                 return
             }
 
-            // Fallback to OS Agent UI macro (e.g. searching chat inside WhatsApp by name)
+            // Fallback to OS Agent UI macro (e.g. searching chat inside WhatsApp by name, with optional delay)
+            val fallbackArgs = linkedMapOf("target" to parsed.recipientQuery, "message" to parsed.messageBody)
+            if (parsed.delayMinutes != null && parsed.delayMinutes > 0) {
+                fallbackArgs["delayMinutes"] = parsed.delayMinutes.toString()
+            }
             scope.launch {
                 val res = container.orchestrator.executeValidatedToolCall(
                     call = com.privagpt.mobile.ai.common.ToolCallRequest(
                         tool = "whatsapp_message",
-                        args = mapOf("target" to parsed.recipientQuery, "message" to parsed.messageBody)
+                        args = fallbackArgs
                     ),
                     bypassConfirmation = true,
                     modeTag = "DIRECT_WA_VOICE"
                 )
+                if (parsed.delayMinutes != null && parsed.delayMinutes > 0) {
+                    scheduledList = WhatsAppAutomationManager.loadScheduled(ctx)
+                    delayMinutes = parsed.delayMinutes
+                    activeTab = 1
+                }
                 statusBanner = res.output
             }
         } else {
@@ -276,7 +317,7 @@ fun DirectChatScreen(onBack: () -> Unit) {
                         Button(
                             onClick = { voiceSession.onToggleMic() },
                             colors = if (voiceSession.isListening) {
-                                ButtonDefaults.buttonColors(containerColor = PrivaCrimson)
+                                ButtonDefaults.buttonColors(containerColor = PrivaCrimson, contentColor = com.privagpt.mobile.ui.theme.onAccentColor(PrivaCrimson))
                             } else {
                                 ButtonDefaults.buttonColors()
                             }
@@ -355,12 +396,21 @@ fun DirectChatScreen(onBack: () -> Unit) {
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            if (a11yConnected) "ضغط زر الإرسال تلقائياً عبر Accessibility" else "إمكانية الوصول غير مفعّلة (ستُفتح المحادثة للمراجعة)",
-                            style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Switch(checked = autoClickSend, onCheckedChange = { autoClickSend = it })
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "الموافقة التلقائية والإرسال الفوري",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                if (!a11yConnected) "إمكانية الوصول غير مفعّلة (ستُفتح المحادثة للمراجعة)"
+                                else if (autoClickSend) "سيرسل مباشرة دون إظهار شريط «تأكيد الإرسال»"
+                                else "سيظهر شريط «تأكيد الإرسال» فوق واتساب قبل الإرسال",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(checked = autoClickSend, onCheckedChange = ::setAutoApproveSend)
                     }
                     Button(
                         modifier = Modifier.fillMaxWidth(),
@@ -389,8 +439,56 @@ fun DirectChatScreen(onBack: () -> Unit) {
         } else if (activeTab == 1) {
             // Scheduler & Automation Tab
             Card(shape = RoundedCornerShape(16.dp)) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("⏰ جدولة رسالة أو تذكير يومي متكرر", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("⏰ جدولة رسالة واتساب بسهولة", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    VoiceMicBar(
+                        idleLabelAr = "🎙️ جدوِل رسالة واتساب بالصوت",
+                        idleLabelEn = "🎙️ Schedule WhatsApp by voice",
+                        onPartialText = { naturalCommand = it },
+                        onFinalText = { spoken ->
+                            naturalCommand = spoken
+                            val parsed = DirectChatEngine.parseNaturalCommand(spoken)
+                            if (parsed != null) {
+                                contactQuery = parsed.recipientQuery
+                                messageDraft = parsed.messageBody
+                                if (parsed.delayMinutes != null && parsed.delayMinutes > 0) {
+                                    customTriggerMs = null
+                                    delayMinutes = parsed.delayMinutes
+                                }
+                                executeCommandOrSend(spoken)
+                            } else {
+                                messageDraft = spoken
+                                statusBanner = "تم تفريغ النص في خانة الرسالة؛ اختر المستلم والوقت واضغط جدولة."
+                            }
+                        }
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = (if (canExactAlarms) themeEmerald() else PrivaAmber).copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                if (canExactAlarms) "✓ المنبّه الدقيق جاهز" else "⚠ فعّل المنبّه الدقيق",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (canExactAlarms) themeEmerald() else PrivaAmber,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = (if (a11yConnected) themeEmerald() else PrivaAmber).copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                if (a11yConnected) "✓ إمكانية الوصول جاهزة" else "⚠ بدون إمكانية الوصول (مسودة فقط)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (a11yConnected) themeEmerald() else PrivaAmber,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
                     OutlinedTextField(
                         value = contactQuery,
                         onValueChange = {
@@ -425,21 +523,61 @@ fun DirectChatScreen(onBack: () -> Unit) {
                         minLines = 2,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    Text("متى تُرسل؟", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                     Row(
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        listOf(1 to "1 د (تجربة)", 5 to "5 د", 15 to "15 د", 30 to "30 د", 60 to "ساعة", 180 to "3 ساعات").forEach { (mins, lbl) ->
+                        listOf(1 to "1 د", 2 to "2 د", 5 to "5 د", 15 to "15 د", 30 to "30 د", 60 to "ساعة").forEach { (mins, lbl) ->
                             FilterChip(
-                                selected = delayMinutes == mins,
-                                onClick = { delayMinutes = mins },
+                                selected = customTriggerMs == null && delayMinutes == mins,
+                                onClick = {
+                                    customTriggerMs = null
+                                    delayMinutes = mins
+                                },
                                 label = { Text("بعد $lbl") }
                             )
                         }
                         FilterChip(
-                            selected = delayMinutes == -900,
-                            onClick = { delayMinutes = -900 },
-                            label = { Text("غداً 9:00 ص") }
+                            selected = customTriggerMs == null && delayMinutes == -900,
+                            onClick = {
+                                customTriggerMs = null
+                                delayMinutes = -900
+                            },
+                            label = { Text("غداً 9 ص") }
+                        )
+                        AssistChip(
+                            onClick = {
+                                val now = Calendar.getInstance()
+                                TimePickerDialog(
+                                    ctx,
+                                    { _, hour, minute ->
+                                        val cal = Calendar.getInstance().apply {
+                                            set(Calendar.HOUR_OF_DAY, hour)
+                                            set(Calendar.MINUTE, minute)
+                                            set(Calendar.SECOND, 0)
+                                            set(Calendar.MILLISECOND, 0)
+                                            if (timeInMillis <= System.currentTimeMillis() + 10_000L) {
+                                                add(Calendar.DAY_OF_YEAR, 1)
+                                            }
+                                        }
+                                        customTriggerMs = cal.timeInMillis
+                                    },
+                                    now.get(Calendar.HOUR_OF_DAY),
+                                    (now.get(Calendar.MINUTE) + 2) % 60,
+                                    false
+                                ).show()
+                            },
+                            label = { Text("🕒 وقت محدد") }
+                        )
+                    }
+                    val previewMs = remember(delayMinutes, customTriggerMs) { computeScheduledTriggerMs() }
+                    Surface(shape = RoundedCornerShape(10.dp), color = PrivaCyan.copy(alpha = 0.10f)) {
+                        Text(
+                            "سيُنفّذ في: ${timeFmt.format(Date(previewMs))}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = PrivaCyan,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)
                         )
                     }
                     Row(
@@ -455,8 +593,15 @@ fun DirectChatScreen(onBack: () -> Unit) {
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("إرسال آلي إذا كان الهاتف مفتوحاً", style = MaterialTheme.typography.bodySmall)
-                        Switch(checked = autoClickSend, onCheckedChange = { autoClickSend = it })
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("الموافقة التلقائية والإرسال الآلي", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "عند التفعيل: تُرسل الرسالة تلقائياً إذا كان الهاتف مفتوحاً",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(checked = autoClickSend, onCheckedChange = ::setAutoApproveSend)
                     }
                     Button(
                         modifier = Modifier.fillMaxWidth(),
@@ -467,16 +612,7 @@ fun DirectChatScreen(onBack: () -> Unit) {
                                 statusBanner = "اختر جهة اتصال صالحة أو اكتب الرقم"
                                 return@Button
                             }
-                            val triggerMs = if (delayMinutes == -900) {
-                                Calendar.getInstance().apply {
-                                    add(Calendar.DAY_OF_YEAR, 1)
-                                    set(Calendar.HOUR_OF_DAY, 9)
-                                    set(Calendar.MINUTE, 0)
-                                    set(Calendar.SECOND, 0)
-                                }.timeInMillis
-                            } else {
-                                System.currentTimeMillis() + delayMinutes.coerceAtLeast(1) * 60_000L
-                            }
+                            val triggerMs = computeScheduledTriggerMs()
                             val item = ScheduledWhatsAppMessage(
                                 id = UUID.randomUUID().toString(),
                                 recipientName = target.displayName,
@@ -487,7 +623,7 @@ fun DirectChatScreen(onBack: () -> Unit) {
                                 repeatDaily = repeatDaily
                             )
                             scheduledList = WhatsAppAutomationManager.scheduleMessage(ctx, item)
-                            statusBanner = "✅ تم الجدولة لـ ${target.displayName} في ${timeFmt.format(Date(triggerMs))}"
+                            statusBanner = "✅ تمت الجدولة لـ ${target.displayName} في ${timeFmt.format(Date(triggerMs))}"
                         }
                     ) { Text("⏰ حفظ وجدولة الرسالة") }
                 }
@@ -498,6 +634,19 @@ fun DirectChatScreen(onBack: () -> Unit) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("📋 قائمة الرسائل المجدولة (${scheduledList.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                         scheduledList.forEach { item ->
+                            val statusLabel = when {
+                                item.repeatDaily && item.status == "PENDING" -> "🔁 يومياً"
+                                item.status == "SENT" -> "✅ تم الإرسال"
+                                item.status == "DUE" -> "⏳ مستحقة"
+                                item.status == "FAILED" -> "⚠️ تعذّر التنفيذ"
+                                else -> "🕒 قيد الانتظار"
+                            }
+                            val statusColor = when (item.status) {
+                                "SENT" -> PrivaEmerald
+                                "FAILED" -> PrivaCrimson
+                                "DUE" -> PrivaAmber
+                                else -> PrivaCyan
+                            }
                             Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth().padding(10.dp),
@@ -506,14 +655,14 @@ fun DirectChatScreen(onBack: () -> Unit) {
                                 ) {
                                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Text(
-                                            "${item.recipientName} • ${if (item.repeatDaily) "🔁 يومياً" else item.status}",
+                                            "${item.recipientName} • $statusLabel",
                                             style = MaterialTheme.typography.labelMedium,
-                                            color = if (item.status == "SENT") PrivaEmerald else PrivaCyan,
+                                            color = statusColor,
                                             fontWeight = FontWeight.Bold
                                         )
                                         Text(item.message, style = MaterialTheme.typography.bodySmall, maxLines = 2)
                                         Text(
-                                            "🕒 ${timeFmt.format(Date(item.triggerAtEpochMs))}",
+                                            "🕒 ${timeFmt.format(Date(item.triggerAtEpochMs))} • ${if (item.autoSend) "⚡ إرسال تلقائي" else "✋ بتأكيدك"}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -524,16 +673,20 @@ fun DirectChatScreen(onBack: () -> Unit) {
                                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                             onClick = {
                                                 scope.launch {
-                                                    val (_, msg) = WhatsAppAutomationManager.sendWhatsAppNow(
+                                                    val res = WhatsAppSendMacro.prepare(
                                                         context = ctx,
-                                                        normalizedDigits = item.normalizedDigits,
-                                                        recipientLabel = item.recipientName,
+                                                        target = item.normalizedDigits.ifBlank { item.recipientName },
                                                         message = item.message,
-                                                        autoClickSend = autoClickSend
+                                                        autoSendOverride = autoClickSend
                                                     )
-                                                    scheduledList = DirectChatEngine.updateScheduleStatus(scheduledList, item.id, "SENT")
+                                                    val newStatus = when {
+                                                        res.success && res.route.endsWith("_autosent") -> "SENT"
+                                                        res.success -> "DUE"
+                                                        else -> "FAILED"
+                                                    }
+                                                    scheduledList = DirectChatEngine.updateScheduleStatus(scheduledList, item.id, newStatus)
                                                     WhatsAppAutomationManager.saveScheduled(ctx, scheduledList)
-                                                    statusBanner = msg
+                                                    statusBanner = res.message
                                                 }
                                             }
                                         ) { Text("أرسل", style = MaterialTheme.typography.labelSmall) }

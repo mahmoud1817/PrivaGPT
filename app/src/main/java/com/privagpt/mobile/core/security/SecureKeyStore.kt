@@ -439,6 +439,25 @@ class SecureKeyStore(context: Context) {
         get() = prefs.getBoolean(KEY_AUTO_EXEC_SAFE_TOOLS, true)
         set(value) = prefs.edit { putBoolean(KEY_AUTO_EXEC_SAFE_TOOLS, value) }
 
+    /**
+     * When true, WhatsApp single-shot actions (macro & scheduled sends) automatically press
+     * WhatsApp's Send button after verifying the chat and draft, instead of stopping on the
+     * Confirm Send overlay or chat confirmation card. Off by default for safety.
+     */
+    var whatsappAutoApproveSend: Boolean
+        get() = prefs.getBoolean(KEY_WA_AUTO_APPROVE_SEND, false)
+        set(value) = prefs.edit { putBoolean(KEY_WA_AUTO_APPROVE_SEND, value) }
+
+    /**
+     * Global hands-free auto-approval toggle requested by the user: when explicitly enabled,
+     * PrivaGPT executes all registered enabled system tasks automatically without asking for
+     * confirmation (WhatsApp send, intents, web search, shell/app actions, etc.) as long as the
+     * required OS permissions are granted. Off by default for safety.
+     */
+    var globalAutoApproveAllActions: Boolean
+        get() = prefs.getBoolean(KEY_GLOBAL_AUTO_APPROVE_ALL, false)
+        set(value) = prefs.edit { putBoolean(KEY_GLOBAL_AUTO_APPROVE_ALL, value) }
+
     var redactSensitiveNodes: Boolean
         get() = prefs.getBoolean(KEY_REDACT_SENSITIVE, true)
         set(value) = prefs.edit { putBoolean(KEY_REDACT_SENSITIVE, value) }
@@ -539,6 +558,8 @@ class SecureKeyStore(context: Context) {
         private const val KEY_CALL_PARTNER_LANG = "call_partner_lang"
         private const val KEY_AGENT_MAX_STEPS = "agent_max_steps"
         private const val KEY_AUTO_EXEC_SAFE_TOOLS = "auto_exec_safe_tools"
+        private const val KEY_WA_AUTO_APPROVE_SEND = "wa_auto_approve_send"
+        private const val KEY_GLOBAL_AUTO_APPROVE_ALL = "global_auto_approve_all"
         private const val KEY_REDACT_SENSITIVE = "redact_sensitive_nodes"
         private const val KEY_BLOCKED_PKGS = "custom_blocked_pkgs"
         private const val KEY_FROZEN_APP_STATES = "frozen_app_states_json"

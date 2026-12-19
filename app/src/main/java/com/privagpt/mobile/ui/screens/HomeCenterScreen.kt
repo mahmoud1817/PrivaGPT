@@ -115,7 +115,10 @@ internal fun HomeCenterScreen(
                             Text(activeNames, style = MaterialTheme.typography.bodySmall)
                         }
                         Button(
-                            colors = ButtonDefaults.buttonColors(containerColor = crimson, contentColor = Color.White),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = crimson,
+                                contentColor = com.privagpt.mobile.ui.theme.onAccentColor(crimson)
+                            ),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                             onClick = {
                                 if (voiceRunning) LiveVoiceAssistantService.requestStop(ctx)

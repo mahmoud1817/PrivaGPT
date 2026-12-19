@@ -352,18 +352,19 @@ fun PhotoStudioScreen(
                     val s = dragStart
                     val e = dragEnd
                     if (drawRedactMode && s != null && e != null) {
+                        val accentCyan = PrivaCyan
                         Canvas(modifier = Modifier.fillMaxSize()) {
                             val left = minOf(s.x, e.x)
                             val top = minOf(s.y, e.y)
                             val w = kotlin.math.abs(e.x - s.x).coerceAtLeast(8f)
                             val h = kotlin.math.abs(e.y - s.y).coerceAtLeast(8f)
                             drawRect(
-                                color = PrivaCyan.copy(alpha = 0.25f),
+                                color = accentCyan.copy(alpha = 0.25f),
                                 topLeft = Offset(left, top),
                                 size = Size(w, h)
                             )
                             drawRect(
-                                color = PrivaCyan,
+                                color = accentCyan,
                                 topLeft = Offset(left, top),
                                 size = Size(w, h),
                                 style = Stroke(width = 4f)

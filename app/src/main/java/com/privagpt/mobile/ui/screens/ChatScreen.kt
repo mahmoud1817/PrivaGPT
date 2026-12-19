@@ -1117,7 +1117,7 @@ fun ChatScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         val micBg = if (voiceSession.isListening) crimson else MaterialTheme.colorScheme.secondaryContainer
-                        val micFg = if (voiceSession.isListening) Color.White else MaterialTheme.colorScheme.onSecondaryContainer
+                        val micFg = if (voiceSession.isListening) com.privagpt.mobile.ui.theme.onAccentColor(crimson) else MaterialTheme.colorScheme.onSecondaryContainer
                         val reviewLabel = if (currentVoice.isListening) tr("أوقف التسجيل وراجع المسودة", "Stop recording and review draft")
                             else tr("سجّل صوتًا للمراجعة", "Record voice to review")
                         val cancelRecordingLabel = tr("إلغاء التسجيل", "Cancel recording")

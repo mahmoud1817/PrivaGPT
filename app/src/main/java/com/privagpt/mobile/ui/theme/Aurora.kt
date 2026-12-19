@@ -59,6 +59,22 @@ internal fun ThemeBackdrop(modifier: Modifier = Modifier) {
 
     Spacer(modifier.fillMaxSize().background(spec.colorScheme.background).drawWithCache {
         if (size.minDimension <= 0f) return@drawWithCache onDrawBehind {}
+        if (spec.isLight) {
+            val topWash = when (spec.id) {
+                AURORA -> listOf(Color(0xFFCCFBF1).copy(alpha = 0.55f), Color(0xFFEDE9FE).copy(alpha = 0.30f), Color.Transparent)
+                OCEAN -> listOf(Color(0xFFBAE6FD).copy(alpha = 0.50f), Color(0xFFCCFBF1).copy(alpha = 0.25f), Color.Transparent)
+                CYBER -> listOf(Color(0xFFEDE9FE).copy(alpha = 0.60f), Color(0xFFCFFAFE).copy(alpha = 0.28f), Color.Transparent)
+                else -> listOf(Color(0xFFD1FAE5).copy(alpha = 0.55f), Color.Transparent)
+            }
+            val lightWash = Brush.verticalGradient(
+                colors = topWash,
+                startY = 0f,
+                endY = size.height * 0.38f
+            )
+            return@drawWithCache onDrawBehind {
+                drawRect(brush = lightWash)
+            }
+        }
         when (spec.id) {
             AURORA -> {
                 val auroraColors = listOf(Color(0xFF78F4D2), Color(0xFF91A5FF), Color(0xFFE7A8F3))
@@ -263,6 +279,8 @@ internal fun Modifier.privaAdaptiveResize(): Modifier =
 /** Rich northern sky header used in Empty Chat & Aurora previews. */
 @Composable
 internal fun AuroraSky() {
+    val spec = LocalThemeSpec.current
+    val isLight = spec.isLight
     val animate = !LocalReducedMotion.current && ValueAnimator.areAnimatorsEnabled()
     val reveal = remember { Animatable(0f) }
     LaunchedEffect(animate) {
@@ -272,21 +290,27 @@ internal fun AuroraSky() {
         val random = Random(42)
         List(38) { Offset(random.nextFloat(), random.nextFloat() * 0.85f) }
     }
-    val colors = remember { listOf(Color(0xFF78F4D2), Color(0xFF91A5FF), Color(0xFFE7A8F3)) }
+    val colors = remember(isLight) {
+        if (isLight) listOf(Color(0xFF0D9488), Color(0xFF6366F1), Color(0xFFA855F7))
+        else listOf(Color(0xFF78F4D2), Color(0xFF91A5FF), Color(0xFFE7A8F3))
+    }
     val curtains = remember { List(3) { Path() } }
     Spacer(Modifier.fillMaxWidth().height(124.dp).drawWithCache {
+        val ribbonAlpha = if (isLight) 0.24f else 0.48f
         val brushes = colors.map { color ->
-            Brush.verticalGradient(listOf(Color.Transparent, color.copy(alpha = 0.48f)), endY = size.height * 0.78f)
+            Brush.verticalGradient(listOf(Color.Transparent, color.copy(alpha = ribbonAlpha)), endY = size.height * 0.78f)
         }
         onDrawBehind {
             val t = if (animate) reveal.value * 0.45f else 0.45f
-            stars.forEachIndexed { i, star ->
-                val glow = 0.45f + 0.30f * cos(t + i)
-                drawCircle(
-                    Color.White.copy(alpha = glow),
-                    if (i % 6 == 0) 1.25.dp.toPx() else 0.7.dp.toPx(),
-                    Offset(star.x * size.width, star.y * size.height)
-                )
+            if (!isLight) {
+                stars.forEachIndexed { i, star ->
+                    val glow = 0.45f + 0.30f * cos(t + i)
+                    drawCircle(
+                        Color.White.copy(alpha = glow),
+                        if (i % 6 == 0) 1.25.dp.toPx() else 0.7.dp.toPx(),
+                        Offset(star.x * size.width, star.y * size.height)
+                    )
+                }
             }
             for ((i, curtain) in curtains.withIndex()) {
                 curtain.reset()

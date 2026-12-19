@@ -15,7 +15,7 @@ internal object ChatUserHandoff {
         """^(?:open (?:the )?whatsapp(?: app)? and send|send(?: on)? whatsapp)\s+["“]([\s\S]+?)["”]\s+to\s+([^\n:]{1,100})$""",
         RegexOption.IGNORE_CASE
     )
-    private val timing = Regex("""\b(?:after|later|in\s+\d+|tomorrow|tonight|schedule)\b|بعد|بكرة|غدًا|جدول""", RegexOption.IGNORE_CASE)
+    private val timing = Regex("""\b(?:after|later|in\s+\d+|tomorrow|tonight|schedule)\b|بعد|كمان|خلال|بكرة|غدًا|جدول""", RegexOption.IGNORE_CASE)
 
     private val dial = Regex("""^(?:please\s+)?(?:call\s+|dial\s+|اتصل\s+(?:بـ?\s*|على\s+)|كلم\s+)\s*(.{1,100})$""", RegexOption.IGNORE_CASE)
     private val compound = Regex("""\band\b|\bthen\b|[؟?!،,;]|\s(?:و)?(?:ابعت|هات|ارسل|افتح|شغل)\b""", RegexOption.IGNORE_CASE)

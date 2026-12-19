@@ -136,7 +136,7 @@ fun ScreenTranslateScreen(
         Button(
             modifier = Modifier.fillMaxWidth(),
             colors = if (overlayRunning) {
-                ButtonDefaults.buttonColors(containerColor = PrivaCrimson)
+                ButtonDefaults.buttonColors(containerColor = PrivaCrimson, contentColor = com.privagpt.mobile.ui.theme.onAccentColor(PrivaCrimson))
             } else {
                 ButtonDefaults.buttonColors()
             },

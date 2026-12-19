@@ -46,7 +46,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.privagpt.mobile.PrivaGptApplication
+import com.privagpt.mobile.ai.orchestrator.ActionIntentClassifier
 import com.privagpt.mobile.ui.components.ToolBackButton
+import com.privagpt.mobile.ui.components.VoiceMicBar
+import com.privagpt.mobile.ui.theme.AppLocale
 import com.privagpt.mobile.ui.theme.PrivaAmber
 import com.privagpt.mobile.ui.theme.PrivaCrimson
 import com.privagpt.mobile.ui.theme.PrivaCyan
@@ -62,11 +66,15 @@ private const val TASKS_PREFS = "privagpt_tasks_planner"
 private const val KEY_TASKS = "tasks_json"
 
 @Composable
-fun TaskPlannerScreen(onBack: () -> Unit) {
+fun TaskPlannerScreen(onBack: () -> Unit, onOpenWhatsAppSchedule: (() -> Unit)? = null) {
     val ctx = LocalContext.current
+    val container = remember { (ctx.applicationContext as PrivaGptApplication).container }
+    val scope = rememberCoroutineScope()
     val prefs = remember { ctx.getSharedPreferences(TASKS_PREFS, Context.MODE_PRIVATE) }
     var tasks by remember { mutableStateOf(TaskPlannerEngine.decodeList(prefs.getString(KEY_TASKS, null))) }
     var draft by remember { mutableStateOf("") }
+    var voiceStatus by remember { mutableStateOf<String?>(null) }
+    var refreshTick by remember { mutableStateOf(0) }
     var draftQuad by remember { mutableStateOf(EisenhowerQuadrant.IMPORTANT) }
     var statusFilter by remember { mutableStateOf(TaskFilter.ALL) }
     var quadFilter by remember { mutableStateOf<EisenhowerQuadrant?>(null) }
@@ -107,14 +115,79 @@ fun TaskPlannerScreen(onBack: () -> Unit) {
 
         LinearProgressIndicator(progress = { progressPct / 100f }, modifier = Modifier.fillMaxWidth())
 
-        DelayedOpenCard()
+        DelayedOpenCard(refreshTick = refreshTick)
+
+        ScheduledActionsCard(refreshTick = refreshTick)
+
+        if (onOpenWhatsAppSchedule != null) {
+            Button(
+                modifier = Modifier.fillMaxWidth(),
+                onClick = onOpenWhatsAppSchedule
+            ) {
+                Text(tr("💬 جدولة رسائل واتساب", "💬 Schedule WhatsApp Messages"))
+            }
+        }
 
         Card(shape = RoundedCornerShape(16.dp)) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                VoiceMicBar(
+                    idleLabelAr = "🎙️ أضف مهمة أو جدوِل بالصوت",
+                    idleLabelEn = "🎙️ Voice task or schedule",
+                    onPartialText = { draft = it },
+                    onFinalText = { spoken ->
+                        draft = spoken
+                        scope.launch {
+                            val delayedMsg = withContext(Dispatchers.IO) {
+                                container.orchestrator.handleDelayedOpenPrompt(spoken)
+                            }
+                            if (delayedMsg != null) {
+                                voiceStatus = delayedMsg
+                                draft = ""
+                                refreshTick++
+                                return@launch
+                            }
+                            val fastCall = ActionIntentClassifier.tryFastDeterministicRoute(spoken)
+                            if (fastCall != null && fastCall.tool in setOf(
+                                    "whatsapp_message", "telegram_message", "browser_search",
+                                    "youtube_search", "open_url", "make_call", "manage_task"
+                                )
+                            ) {
+                                val res = withContext(Dispatchers.IO) {
+                                    container.orchestrator.executeValidatedToolCall(
+                                        call = fastCall,
+                                        bypassConfirmation = false,
+                                        modeTag = "TASK_PLANNER_VOICE"
+                                    )
+                                }
+                                voiceStatus = res.output
+                                draft = ""
+                                tasks = TaskPlannerEngine.decodeList(prefs.getString(KEY_TASKS, null))
+                                refreshTick++
+                                return@launch
+                            }
+                            val item = TaskPlannerEngine.parseQuickTask(spoken, System.currentTimeMillis(), draftQuad)
+                            if (item != null) {
+                                persist(listOf(item) + tasks)
+                                voiceStatus = AppLocale.pick("✅ تمت إضافة المهمة: ${item.title}", "✅ Task added: ${item.title}", ctx)
+                                draft = ""
+                            }
+                        }
+                    }
+                )
+                voiceStatus?.let { st ->
+                    Surface(shape = RoundedCornerShape(10.dp), color = PrivaCyan.copy(alpha = 0.12f)) {
+                        Text(
+                            text = st,
+                            style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content),
+                            color = PrivaCyan,
+                            modifier = Modifier.fillMaxWidth().padding(10.dp)
+                        )
+                    }
+                }
                 OutlinedTextField(
                     value = draft,
                     onValueChange = { draft = it },
-                    label = { Text("أضف مهمة (أضف !عاجل أو اليوم أو غداً للتصنيف الذكي)") },
+                    label = { Text("أضف مهمة أو قل: افتح تيليجرام بعد دقيقتين / ابعت لفلان كذا كمان دقيقة") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -211,7 +284,72 @@ fun TaskPlannerScreen(onBack: () -> Unit) {
 }
 
 @Composable
-private fun DelayedOpenCard() {
+private fun ScheduledActionsCard(refreshTick: Int = 0) {
+    val context = LocalContext.current
+    val owner = LocalLifecycleOwner.current
+    var items by remember { mutableStateOf(ScheduledActionManager.list(context).sortedByDescending { it.triggerAtEpochMs }) }
+
+    fun reload() {
+        items = ScheduledActionManager.list(context).sortedByDescending { it.triggerAtEpochMs }
+    }
+
+    LaunchedEffect(refreshTick) { reload() }
+    DisposableEffect(owner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) reload()
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
+    }
+
+    if (items.isEmpty()) return
+
+    Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                tr("⚡ المهام والأوامر المجدولة (${items.count { it.status == "PENDING" }})", "⚡ Scheduled Actions (${items.count { it.status == "PENDING" }})"),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            items.take(20).forEach { action ->
+                val badge = when (action.status) {
+                    "PENDING" -> tr("⏰ مجدول", "⏰ Scheduled")
+                    "RUNNING" -> tr("▶ قيد التنفيذ", "▶ Running")
+                    "DONE" -> tr("✅ تم التنفيذ", "✅ Done")
+                    "DUE" -> tr("🔔 حان الموعد", "🔔 Due")
+                    else -> tr("⚠️ تعذّر", "⚠️ Failed")
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            action.label,
+                            style = MaterialTheme.typography.titleSmall.copy(textDirection = TextDirection.Content),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            "$badge • ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(action.triggerAtEpochMs))}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    OutlinedButton(onClick = {
+                        ScheduledActionManager.cancel(context, action.id)
+                        reload()
+                    }) {
+                        Text("🗑️")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DelayedOpenCard(refreshTick: Int = 0) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
@@ -243,7 +381,7 @@ private fun DelayedOpenCard() {
         runCatching { context.startActivity(intent) }
             .onFailure { Toast.makeText(context, settingsUnavailable, Toast.LENGTH_SHORT).show() }
     }
-    LaunchedEffect(Unit) { refresh() }
+    LaunchedEffect(refreshTick) { refresh() }
     DisposableEffect(owner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) refresh()

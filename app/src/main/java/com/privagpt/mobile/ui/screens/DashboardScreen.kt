@@ -1015,7 +1015,7 @@ private fun FeatureTileButton(
         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = if (active) amber else MaterialTheme.colorScheme.secondaryContainer,
-            contentColor = if (active) Color.White else MaterialTheme.colorScheme.onSecondaryContainer
+            contentColor = if (active) com.privagpt.mobile.ui.theme.onAccentColor(amber) else MaterialTheme.colorScheme.onSecondaryContainer
         ),
         onClick = onClick
     ) {

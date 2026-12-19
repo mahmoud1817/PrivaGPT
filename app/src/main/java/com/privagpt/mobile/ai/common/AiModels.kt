@@ -89,44 +89,293 @@ object ToolCallParser {
         isLenient = true
     }
 
-    private val CODE_FENCE_REGEX = Regex("""```(?:json)?\s*([\s\S]*?)```""", RegexOption.IGNORE_CASE)
+    private val CODE_FENCE_REGEX = Regex("""```(?:json|tool_call)?\s*([\s\S]*?)```""", RegexOption.IGNORE_CASE)
+    private val TOOL_CALL_TAG_REGEX = Regex("""<tool_call>\s*([\s\S]*?)\s*</tool_call>""", RegexOption.IGNORE_CASE)
+    private val FUNCTION_GEMMA_TAG_REGEX = Regex(
+        """<start_function_call>\s*([\s\S]*?)\s*<end_function_call>""",
+        RegexOption.IGNORE_CASE
+    )
+    private val FUNCTION_GEMMA_CALL_REGEX = Regex(
+        """call:([A-Za-z][A-Za-z0-9_.-]{0,63})\s*\{([\s\S]*?)\}"""
+    )
+    private val PYTHONIC_CALL_REGEX = Regex(
+        """\b([A-Za-z][A-Za-z0-9_]{1,40})\s*\(([^()\n]{0,400})\)"""
+    )
+    private val TRAILING_COMMA_REGEX = Regex(""",\s*([}\]])""")
     private val VALID_TOOL_NAME = Regex("^[A-Za-z][A-Za-z0-9_.-]{0,63}$")
     private val NON_TOOL_NAMES = setOf(
         "none", "null", "no_tool", "noop", "n/a", "reply", "answer", "done", "finish", "respond"
     )
+    private val META_OBJECT_KEYS = setOf(
+        "tool", "name", "action", "type", "id", "reply", "answer", "thought", "reasoning",
+        "done", "plan", "steps", "tool_calls", "function", "args", "arguments", "params", "parameters"
+    )
+    private val TOOL_NAME_ALIASES = mapOf(
+        "open_app" to "launch_app",
+        "start_app" to "launch_app",
+        "run_app" to "launch_app",
+        "open" to "launch_app",
+        "schedule_app_open" to "launch_app",
+        "schedule_app" to "launch_app",
+        "send_whatsapp" to "whatsapp_message",
+        "whatsapp" to "whatsapp_message",
+        "whatsapp_send" to "whatsapp_message",
+        "schedule_whatsapp" to "whatsapp_message",
+        "schedule_whatsapp_message" to "whatsapp_message",
+        "send_telegram" to "telegram_message",
+        "telegram" to "telegram_message",
+        "telegram_send" to "telegram_message",
+        "schedule_telegram" to "telegram_message",
+        "schedule_telegram_message" to "telegram_message",
+        "search_web" to "browser_search",
+        "web_search" to "browser_search",
+        "google_search" to "browser_search",
+        "search_google" to "browser_search",
+        "search_browser" to "browser_search",
+        "schedule_search" to "browser_search",
+        "schedule_browser_search" to "browser_search",
+        "call" to "make_call",
+        "dial" to "make_call",
+        "phone_call" to "make_call",
+        "call_contact" to "make_call",
+        "schedule_call" to "make_call",
+        "add_task" to "manage_task",
+        "create_task" to "manage_task",
+        "new_task" to "manage_task",
+        "list_tasks" to "manage_task",
+        "complete_task" to "manage_task",
+        "delete_task" to "manage_task",
+        "task" to "manage_task",
+        "todo" to "manage_task",
+        "search_youtube" to "youtube_search",
+        "play_youtube" to "youtube_search",
+        "youtube" to "youtube_search",
+        "screenshot" to "take_screenshot",
+        "capture_screen" to "take_screenshot",
+        "save_pdf" to "save_screen_pdf",
+        "screen_pdf" to "save_screen_pdf",
+        "click_text" to "tap_text",
+        "click" to "tap_text",
+        "tap" to "tap_text",
+        "press_text" to "tap_text",
+        "type_text" to "input_text",
+        "type" to "input_text",
+        "enter_text" to "input_text",
+        "write_text" to "input_text",
+        "set_text" to "input_text",
+        "go_back" to "back",
+        "navigate_back" to "back",
+        "press_back" to "back",
+        "go_home" to "home",
+        "press_home" to "home",
+        "home_screen" to "home",
+        "get_screen" to "read_screen",
+        "inspect_screen" to "read_screen",
+        "screen_text" to "read_screen"
+    )
+    private val KNOWN_CANONICAL_TOOLS = setOf(
+        "launch_app", "whatsapp_message", "telegram_message", "send_message",
+        "make_call", "manage_task",
+        "browser_search", "youtube_search", "open_url", "take_screenshot", "save_screen_pdf",
+        "tap_text", "input_text", "scroll", "back", "home", "wait", "read_screen",
+        "tap_node", "swipe", "press_key"
+    )
+
+    fun canonicalizeToolName(rawName: String): String {
+        val trimmed = rawName.trim()
+        val lower = trimmed.lowercase(Locale.ROOT)
+        return TOOL_NAME_ALIASES[lower] ?: trimmed
+    }
 
     fun findJsonElements(rawText: String): List<Pair<JsonElement, String>> {
         if (rawText.isBlank()) return emptyList()
         val candidates = LinkedHashSet<String>()
+        TOOL_CALL_TAG_REGEX.findAll(rawText).forEach { candidates.add(it.groupValues[1].trim()) }
         CODE_FENCE_REGEX.findAll(rawText).forEach { candidates.add(it.groupValues[1].trim()) }
         extractTopLevelJsonBlocks(rawText).forEach { candidates.add(it) }
         candidates.add(rawText.trim())
 
         return candidates.mapNotNull { candidate ->
-            runCatching { JSON.parseToJsonElement(candidate) }.getOrNull()
+            parseJsonElementLenient(candidate)
                 ?.takeIf { it is JsonObject || it is JsonArray }
                 ?.let { it to candidate }
         }
     }
 
+    private fun parseJsonElementLenient(candidate: String): JsonElement? {
+        runCatching { JSON.parseToJsonElement(candidate) }.getOrNull()?.let { return it }
+        val noTrailingComma = TRAILING_COMMA_REGEX.replace(candidate, "$1")
+        if (noTrailingComma != candidate) {
+            runCatching { JSON.parseToJsonElement(noTrailingComma) }.getOrNull()?.let { return it }
+        }
+        return null
+    }
+
     fun removeToolJsonFromReply(text: String, toolCalls: List<ToolCallRequest>): String {
         val allowed = toolCalls.map { it.tool }.toSet()
         fun isToolBlock(block: String) = extractToolCalls(block).any { it.tool in allowed }
-        val withoutFences = CODE_FENCE_REGEX.replace(text) { match ->
+        var cleaned = FUNCTION_GEMMA_TAG_REGEX.replace(text) { match ->
+            if (isToolBlock(match.value)) "" else match.value
+        }
+        cleaned = TOOL_CALL_TAG_REGEX.replace(cleaned) { match ->
             if (isToolBlock(match.groupValues[1])) "" else match.value
         }
-        return findJsonElements(withoutFences).fold(withoutFences) { reply, (_, raw) ->
+        cleaned = CODE_FENCE_REGEX.replace(cleaned) { match ->
+            if (isToolBlock(match.groupValues[1])) "" else match.value
+        }
+        cleaned = findJsonElements(cleaned).fold(cleaned) { reply, (_, raw) ->
             if (isToolBlock(raw)) reply.replace(raw, "") else reply
-        }.trim()
+        }
+        cleaned = FUNCTION_GEMMA_CALL_REGEX.replace(cleaned) { match ->
+            if (canonicalizeToolName(match.groupValues[1]) in allowed) "" else match.value
+        }
+        cleaned = cleaned.replace("<start_function_call>", "").replace("<end_function_call>", "")
+        for (call in toolCalls) {
+            if (call.rawJson.isNotBlank() && cleaned.contains(call.rawJson)) {
+                cleaned = cleaned.replace(call.rawJson, "")
+            }
+        }
+        cleaned = cleaned.replace(Regex("""```(?:json|tool_call)?\s*$""", RegexOption.IGNORE_CASE), "")
+        cleaned = cleaned.replace(Regex("""^\s*```(?:json|tool_call)?\s*$""", setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE)), "")
+        return cleaned.trim()
     }
 
     fun extractToolCalls(rawText: String): List<ToolCallRequest> {
+        if (rawText.isBlank()) return emptyList()
+        val gemmaCalls = extractFunctionGemmaCalls(rawText)
+        if (gemmaCalls.isNotEmpty()) return gemmaCalls
+
         for ((el, raw) in findJsonElements(rawText)) {
             val out = mutableListOf<ToolCallRequest>()
             collect(el, raw, out)
             if (out.isNotEmpty()) return out
         }
+
+        val pythonic = extractPythonicCalls(rawText)
+        if (pythonic.isNotEmpty()) return pythonic
         return emptyList()
+    }
+
+    private fun extractFunctionGemmaCalls(rawText: String): List<ToolCallRequest> {
+        if (!rawText.contains("call:", ignoreCase = false)) return emptyList()
+        val sources = buildList {
+            FUNCTION_GEMMA_TAG_REGEX.findAll(rawText).forEach { add(it.groupValues[1]) }
+            if (isEmpty()) add(rawText)
+        }
+        val out = mutableListOf<ToolCallRequest>()
+        for (src in sources) {
+            FUNCTION_GEMMA_CALL_REGEX.findAll(src).forEach { match ->
+                val name = match.groupValues[1]
+                val body = match.groupValues[2].trim()
+                val args = parseFunctionGemmaArgs(body)
+                add(name, args, match.value, out)
+            }
+        }
+        return out
+    }
+
+    private fun parseFunctionGemmaArgs(body: String): Map<String, String> {
+        if (body.isBlank()) return emptyMap()
+        val args = LinkedHashMap<String, String>()
+        var i = 0
+        val n = body.length
+        while (i < n) {
+            while (i < n && (body[i].isWhitespace() || body[i] == ',')) i++
+            if (i >= n) break
+            val keyStart = i
+            while (i < n && body[i] != ':' && body[i] != ',') i++
+            if (i >= n || body[i] != ':') break
+            val key = body.substring(keyStart, i).trim().trim('"', '\'')
+            i++ // skip ':'
+            while (i < n && body[i].isWhitespace()) i++
+            if (i >= n) break
+
+            val value: String = when {
+                body.startsWith("<escape>", i) -> {
+                    i += "<escape>".length
+                    val endEsc = body.indexOf("<escape>", i)
+                    val endCloseEsc = body.indexOf("</escape>", i)
+                    val endIdx = when {
+                        endEsc >= 0 && endCloseEsc >= 0 -> minOf(endEsc, endCloseEsc)
+                        endEsc >= 0 -> endEsc
+                        endCloseEsc >= 0 -> endCloseEsc
+                        else -> n
+                    }
+                    val v = body.substring(i, endIdx)
+                    i = when {
+                        endIdx == endEsc && endEsc >= 0 -> endEsc + "<escape>".length
+                        endIdx == endCloseEsc && endCloseEsc >= 0 -> endCloseEsc + "</escape>".length
+                        else -> n
+                    }
+                    v
+                }
+                body[i] == '"' || body[i] == '\'' -> {
+                    val quote = body[i++]
+                    val sb = StringBuilder()
+                    var escaped = false
+                    while (i < n) {
+                        val c = body[i++]
+                        if (escaped) {
+                            sb.append(c)
+                            escaped = false
+                        } else if (c == '\\') {
+                            escaped = true
+                        } else if (c == quote) {
+                            break
+                        } else {
+                            sb.append(c)
+                        }
+                    }
+                    sb.toString()
+                }
+                else -> {
+                    val valStart = i
+                    while (i < n && body[i] != ',' && body[i] != '}') i++
+                    body.substring(valStart, i).trim()
+                }
+            }
+            if (key.isNotBlank()) args[key] = value
+        }
+        return args
+    }
+
+    private fun extractPythonicCalls(rawText: String): List<ToolCallRequest> {
+        val out = mutableListOf<ToolCallRequest>()
+        PYTHONIC_CALL_REGEX.findAll(rawText).forEach { match ->
+            val rawName = match.groupValues[1].trim()
+            val canonical = canonicalizeToolName(rawName)
+            if (canonical !in KNOWN_CANONICAL_TOOLS) return@forEach
+            val body = match.groupValues[2].trim()
+            val args = LinkedHashMap<String, String>()
+            if (body.isNotEmpty()) {
+                val kvRegex = Regex("""([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:"([^"\\]*(?:\\.[^"\\]*)*)"|'([^'\\]*(?:\\.[^'\\]*)*)'|([^,\s)]+))""")
+                val matches = kvRegex.findAll(body).toList()
+                if (matches.isNotEmpty()) {
+                    for (m in matches) {
+                        val k = m.groupValues[1]
+                        val v = m.groupValues[2].ifEmpty { m.groupValues[3].ifEmpty { m.groupValues[4] } }
+                        args[k] = v
+                    }
+                } else {
+                    val singlePos = body.trim().trim('"', '\'')
+                    if (singlePos.isNotBlank() && !singlePos.contains(',')) {
+                        val defaultKey = when (canonical) {
+                            "launch_app" -> "packageName"
+                            "make_call" -> "target"
+                            "manage_task" -> "title"
+                            "tap_text", "input_text" -> "text"
+                            "browser_search", "youtube_search" -> "query"
+                            "open_url" -> "url"
+                            "scroll" -> "direction"
+                            else -> null
+                        }
+                        if (defaultKey != null) args[defaultKey] = singlePos
+                    }
+                }
+            }
+            add(canonical, args, match.value, out)
+        }
+        return out
     }
 
     fun extractReplyText(rawText: String): String? {
@@ -161,26 +410,40 @@ object ToolCallParser {
         when (el) {
             is JsonArray -> el.forEach { collect(it, it.toString(), out) }
             is JsonObject -> {
+                val planArr = (el["plan"] as? JsonArray) ?: (el["steps"] as? JsonArray)
+                if (planArr != null) {
+                    planArr.forEach { collect(it, it.toString(), out) }
+                    if (out.isNotEmpty()) return
+                }
                 (el["tool_calls"] as? JsonArray)?.let { arr ->
                     arr.forEach { collect(it, it.toString(), out) }
                     if (out.isNotEmpty()) return
                 }
                 (el["function"] as? JsonObject)?.let { fn ->
-                    add(str(fn["name"]), parseArgs(fn["arguments"]), raw, out)
+                    add(str(fn["name"]), parseArgs(fn["arguments"] ?: fn["args"] ?: fn["parameters"]), raw, out)
                     return
                 }
                 val name = str(el["tool"]) ?: str(el["name"]) ?: str(el["action"])
                 val argsEl = el["args"] ?: el["arguments"] ?: el["params"] ?: el["parameters"]
-                add(name, parseArgs(argsEl), raw, out)
+                val parsedArgs = if (argsEl != null) {
+                    parseArgs(argsEl)
+                } else {
+                    // Small models frequently emit flat args: {"tool":"launch_app","packageName":"WhatsApp"}
+                    el.entries
+                        .filter { (k, _) -> k.lowercase(Locale.ROOT) !in META_OBJECT_KEYS }
+                        .associate { (k, v) -> k to if (v is JsonPrimitive) v.content else v.toString() }
+                }
+                add(name, parsedArgs, raw, out)
             }
             else -> Unit
         }
     }
 
     private fun add(name: String?, args: Map<String, String>, raw: String, out: MutableList<ToolCallRequest>) {
-        val n = name?.trim().orEmpty()
-        if (n.isEmpty() || n.lowercase(Locale.ROOT) in NON_TOOL_NAMES || !VALID_TOOL_NAME.matches(n)) return
-        out.add(ToolCallRequest(tool = n, args = args, rawJson = raw))
+        val rawTrim = name?.trim().orEmpty()
+        if (rawTrim.isEmpty() || rawTrim.lowercase(Locale.ROOT) in NON_TOOL_NAMES || !VALID_TOOL_NAME.matches(rawTrim)) return
+        val canonical = canonicalizeToolName(rawTrim)
+        out.add(ToolCallRequest(tool = canonical, args = args, rawJson = raw))
     }
 
     private fun parseArgs(el: JsonElement?): Map<String, String> {

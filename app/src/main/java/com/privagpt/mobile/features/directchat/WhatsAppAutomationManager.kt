@@ -243,5 +243,9 @@ object WhatsAppAutomationManager {
         } else {
             am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
         }
+        android.util.Log.i(
+            WhatsAppSendMacro.TAG,
+            "schedule_registered id=${item.id.take(8)} exact=$canExact inSec=${(triggerAt - System.currentTimeMillis()) / 1000} autoSend=${item.autoSend} repeatDaily=${item.repeatDaily}"
+        )
     }
 }

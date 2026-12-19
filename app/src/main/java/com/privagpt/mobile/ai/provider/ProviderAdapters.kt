@@ -43,20 +43,31 @@ class LocalGgufProvider(
         if (request.imageFile != null) {
             return flow { emit(AiStreamEvent.Error(AppLocale.pick("استدلال الصور على الجهاز غير متاح في هذا الإصدار.", "Local image inference is not available in this version."))) }
         }
-        val localContext = buildString {
-            if (request.contextBlock.isNotBlank()) {
-                appendLine(request.contextBlock)
-            }
-            if (request.compactLocalToolsBlock.isNotBlank()) {
-                if (isNotEmpty()) appendLine()
-                append(request.compactLocalToolsBlock)
+        val modelIdentity = "$modelPath ${modelManager.state.value.loadedModelName} " +
+            modelManager.state.value.discoveredModels.firstOrNull { it.pathOrUri == modelPath }?.displayName.orEmpty()
+        val isFunctionGemma = modelIdentity.contains("functiongemma", ignoreCase = true)
+        val toolsForSystem = when {
+            isFunctionGemma && request.functionGemmaToolsBlock.isNotBlank() -> request.functionGemmaToolsBlock
+            request.compactLocalToolsBlock.isNotBlank() -> request.compactLocalToolsBlock
+            else -> ""
+        }
+        val effectiveSystemPrompt = buildString {
+            if (isFunctionGemma && toolsForSystem.isNotBlank()) {
+                appendLine("You are a model that can do function calling with the following functions")
+                append(toolsForSystem)
+            } else {
+                append(request.systemPrompt)
+                if (toolsForSystem.isNotBlank()) {
+                    if (isNotEmpty()) append("\n\n")
+                    append(toolsForSystem)
+                }
             }
         }
         return localLlmEngine.streamGenerate(
             modelPathOrUri = modelPath,
             profile = request.profile,
-            systemPrompt = request.systemPrompt,
-            contextBlock = localContext,
+            systemPrompt = effectiveSystemPrompt,
+            contextBlock = request.contextBlock,
             localChatContext = request.localChatContext,
             userPrompt = request.userPrompt,
             history = request.history,

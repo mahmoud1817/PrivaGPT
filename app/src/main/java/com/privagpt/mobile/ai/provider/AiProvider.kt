@@ -55,6 +55,7 @@ data class ProviderRequest(
     val tools: List<ToolEntity> = emptyList(),
     val openAiToolsJson: JsonArray? = null,
     val compactLocalToolsBlock: String = "",
+    val functionGemmaToolsBlock: String = "",
     val screenSnapshot: ScreenSnapshot? = null,
     val imageFile: File? = null,
     val profile: HardwareProfile,

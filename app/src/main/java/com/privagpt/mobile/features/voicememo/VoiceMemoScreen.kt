@@ -369,7 +369,7 @@ fun VoiceMemoScreen(onBack: () -> Unit) {
                     } else {
                         Button(
                             modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.buttonColors(containerColor = PrivaCrimson),
+                            colors = ButtonDefaults.buttonColors(containerColor = PrivaCrimson, contentColor = com.privagpt.mobile.ui.theme.onAccentColor(PrivaCrimson)),
                             onClick = { stopRecordingAndProcess() }
                         ) { Text("⏹️ إيقاف وتلخيص") }
                     }

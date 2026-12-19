@@ -86,7 +86,7 @@ internal object KeyboardLayouts {
         KeyboardPage.EMOJI -> listOf(
             listOf("😀", "😂", "🙂", "🙃", "😉", "😍", "😅", "😎", "🥲", "🤔"),
             listOf("👍", "👏", "🙌", "🤝", "🤲", "💚", "💙", "✨", "✅", "❌"),
-            listOf("🔥", "🎉", "🌟", "🌙", "🌈", "💡", "🙏", "💯")
+            listOf("🔥", "🎉", "🌟", "🌙", "☀️", "💡", "❤️", "💯")
         )
         KeyboardPage.LETTERS -> when (language) {
             KeyboardLanguage.AR -> if (shift == Shift.OFF) {

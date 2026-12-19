@@ -24,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -39,10 +40,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import com.privagpt.mobile.core.safety.ToolApprovalStatus
+import com.privagpt.mobile.features.directchat.DirectChatScreen
 import com.privagpt.mobile.features.macros.MacroRoutinesScreen
 import com.privagpt.mobile.features.taskplanner.TaskPlannerScreen
 import com.privagpt.mobile.ui.PrivaViewModel
 import com.privagpt.mobile.ui.components.ToolBackButton
+import com.privagpt.mobile.ui.components.VoiceMicBar
 import com.privagpt.mobile.ui.theme.PrivaAmber
 import com.privagpt.mobile.ui.theme.PrivaCrimson
 import com.privagpt.mobile.ui.theme.PrivaCyan
@@ -54,7 +57,8 @@ private enum class TaskerSubView {
     AGENT_CONSOLE,
     TOOL_STUDIO,
     ROUTINES,
-    SCHEDULER
+    SCHEDULER,
+    WHATSAPP_SCHEDULER
 }
 
 /**
@@ -100,7 +104,17 @@ fun FeatureLabScreen(
             return
         }
         TaskerSubView.SCHEDULER -> {
-            TaskPlannerScreen(onBack = { activeView = TaskerSubView.AGENT_CONSOLE })
+            TaskPlannerScreen(
+                onBack = { activeView = TaskerSubView.AGENT_CONSOLE },
+                onOpenWhatsAppSchedule = { activeView = TaskerSubView.WHATSAPP_SCHEDULER }
+            )
+            return
+        }
+        TaskerSubView.WHATSAPP_SCHEDULER -> {
+            DirectChatScreen(
+                onBack = { activeView = TaskerSubView.AGENT_CONSOLE },
+                initialTab = 1
+            )
             return
         }
         TaskerSubView.AGENT_CONSOLE -> Unit
@@ -135,28 +149,62 @@ fun FeatureLabScreen(
             }
         }
 
-        // Automation sub-modules bar (Tool Studio • 1-Tap Routines • Scheduler)
+        // Automation sub-modules bar (Tool Studio • Routines • Scheduler • WhatsApp Schedule)
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            OutlinedButton(
-                modifier = Modifier.weight(1f),
-                onClick = { activeView = TaskerSubView.TOOL_STUDIO }
-            ) {
-                Text(tr("🔧 الأدوات", "🔧 Tools"), maxLines = 1)
+            OutlinedButton(onClick = { activeView = TaskerSubView.WHATSAPP_SCHEDULER }) {
+                Text(tr("💬 جدولة واتساب", "💬 WA Schedule"), maxLines = 1)
             }
-            OutlinedButton(
-                modifier = Modifier.weight(1f),
-                onClick = { activeView = TaskerSubView.ROUTINES }
-            ) {
+            OutlinedButton(onClick = { activeView = TaskerSubView.SCHEDULER }) {
+                Text(tr("⏰ المهام", "⏰ Tasks"), maxLines = 1)
+            }
+            OutlinedButton(onClick = { activeView = TaskerSubView.ROUTINES }) {
                 Text(tr("⚡ الروتين", "⚡ Routines"), maxLines = 1)
             }
-            OutlinedButton(
-                modifier = Modifier.weight(1f),
-                onClick = { activeView = TaskerSubView.SCHEDULER }
+            OutlinedButton(onClick = { activeView = TaskerSubView.TOOL_STUDIO }) {
+                Text(tr("🔧 الأدوات", "🔧 Tools"), maxLines = 1)
+            }
+        }
+
+        // Global hands-free auto-approve switch for ALL system actions
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = (if (config.globalAutoApproveAllActions) PrivaEmerald else MaterialTheme.colorScheme.surfaceVariant)
+                .copy(alpha = if (config.globalAutoApproveAllActions) 0.16f else 1f),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(tr("⏰ الجدولة", "⏰ Schedule"), maxLines = 1)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        tr("⚡ الموافقة التلقائية لكل المهام", "⚡ Auto-approve all system actions"),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (config.globalAutoApproveAllActions) PrivaEmerald else MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        tr(
+                            "يتجاوز طلب التأكيد تلقائياً في واتساب، تيليجرام، بحث الويب، وأوامر التطبيقات والنظام ما دمت منحت الصلاحية.",
+                            "Bypasses confirmation prompts across WhatsApp, intents, web search, and system/app tools when permitted."
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Switch(
+                    checked = config.globalAutoApproveAllActions,
+                    onCheckedChange = { vm.setGlobalAutoApproveAllActions(it) }
+                )
             }
         }
 
@@ -289,9 +337,23 @@ fun FeatureLabScreen(
                 OutlinedTextField(
                     value = promptDraft,
                     onValueChange = { promptDraft = it },
-                    label = { Text(tr("اكتب مهمة متعددة الخطوات (مثلاً: بحث ويب → تلخيص → فتح تطبيق)", "Enter multi-step task (e.g. web search → summarize → open app)")) },
+                    label = { Text(tr("اكتب أو تحدّث بمهمة متعددة الخطوات (مثلاً: افتح الواتساب وابعت لفلان كذا كمان دقيقة)", "Type or speak a multi-step task (e.g. open WhatsApp and send a message in 1 min)")) },
                     minLines = 2,
                     modifier = Modifier.fillMaxWidth()
+                )
+
+                VoiceMicBar(
+                    idleLabelAr = "🎙️ تحدّث للمساعد",
+                    idleLabelEn = "🎙️ Speak to Agent",
+                    enabled = !busy,
+                    onPartialText = { promptDraft = it },
+                    onFinalText = { spoken ->
+                        promptDraft = spoken
+                        if (!busy && spoken.isNotBlank()) {
+                            vm.sendAgentPrompt(spoken, captureScreen = captureScreen, useRag = useRag)
+                            promptDraft = ""
+                        }
+                    }
                 )
 
                 Row(

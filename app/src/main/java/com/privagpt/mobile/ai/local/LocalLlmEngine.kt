@@ -97,6 +97,7 @@ class LocalLlmEngine(
         val trimmedContext = contextBlock.trim().take(maxContextChars)
         var useJsonGrammar = useStructuredToolSchema && profile.tier == DeviceTier.ENTRY
         var liteRt = false
+        var stopOnFunctionGemmaEnd = false
         val requestStartMs = System.currentTimeMillis()
         val inferStartMs = longArrayOf(0L)
         val firstTokenMs = longArrayOf(0L)
@@ -151,6 +152,26 @@ class LocalLlmEngine(
                 }
                 chunkCount[0]++
                 fullBuffer.append(text)
+                if (stopOnFunctionGemmaEnd) {
+                    val buf = fullBuffer.toString()
+                    val firstEnd = buf.indexOf("<end_function_call>")
+                    // Stop once FunctionGemma emits a complete function call (or starts repeating end tags)
+                    // so llamatik does not keep decoding hallucinated trailing calls until maxTokens.
+                    if (firstEnd >= 0 && (buf.indexOf("<end_function_call>", firstEnd + 19) >= 0 ||
+                            buf.length > firstEnd + 48 ||
+                            (buf.contains("call:") && !buf.substring(firstEnd + 19).trimStart().startsWith("<start_function_call>")))
+                    ) {
+                        if (doneSignal.compareAndSet(false, true)) {
+                            val owned = myGenerationToken.getAndSet(0L)
+                            activeGenerationToken.compareAndSet(owned, 0L)
+                            generationGuard.cancelIfOwner(owned) {
+                                runCatching { LlamaBridge.nativeCancelGenerate() }
+                            }
+                            emitCompleted()
+                        }
+                        return
+                    }
+                }
                 if (useJsonGrammar) {
                     val extracted = StreamingReplyExtractor.extract(rawReplyFilter.visible(fullBuffer.toString()))
                     if (extracted != null && extracted.length > emittedReplyLen[0]) {
@@ -182,47 +203,67 @@ class LocalLlmEngine(
 
         val lockRes = modelManager.withInferenceLock(modelPathOrUri, profile, requireAlreadyLoaded, expectedLoadGeneration) {
             liteRt = modelManager.state.value.loadedFormat == LocalModelFormat.LITERT_LM
-            if (liteRt) useJsonGrammar = false
+            val loadedModelIdentity = "$modelPathOrUri ${modelManager.state.value.loadedModelName}"
+            val isQwen3 = QWEN3_REGEX.containsMatchIn(loadedModelIdentity)
+            val isFunctionGemma = loadedModelIdentity.contains("functiongemma", ignoreCase = true)
+            stopOnFunctionGemmaEnd = isFunctionGemma && useStructuredToolSchema
+            // Never force GBNF JSON grammar on LiteRT, Qwen3 (<think> tags), or FunctionGemma (call: syntax).
+            if (liteRt || isQwen3 || isFunctionGemma) useJsonGrammar = false
             // A SAF content URI may hide the filename. The loaded model label still identifies Qwen3.
-            rawReplyFilter = LocalReplyFilter("$modelPathOrUri ${modelManager.state.value.loadedModelName}")
-            runGuardedNativeGeneration(
-                generationGuard = generationGuard,
-                myGenerationToken = myGenerationToken,
-                activeGenerationToken = activeGenerationToken,
-                isLiteRt = liteRt,
-                onNativeCancel = { LlamaBridge.nativeCancelGenerate() }
-            ) {
-                if (resetContextBeforeRun) {
-                    modelManager.resetSessionSynchronously()
-                }
-                val effectiveContextBlock = ggufInputContext(trimmedContext, history, maxContextChars, localChatContext)
+            rawReplyFilter = LocalReplyFilter(loadedModelIdentity)
+            val effectiveUserPrompt = if (useStructuredToolSchema && isQwen3 && !userPrompt.contains("/no_think")) {
+                "$userPrompt\n/no_think"
+            } else {
+                userPrompt
+            }
+            val appliedToolTemp = !liteRt && useStructuredToolSchema
+            if (appliedToolTemp) {
+                modelManager.applyInferenceTemperatureOverride(profile, 0.15f)
+            }
+            try {
+                runGuardedNativeGeneration(
+                    generationGuard = generationGuard,
+                    myGenerationToken = myGenerationToken,
+                    activeGenerationToken = activeGenerationToken,
+                    isLiteRt = liteRt,
+                    onNativeCancel = { LlamaBridge.nativeCancelGenerate() }
+                ) {
+                    if (resetContextBeforeRun) {
+                        modelManager.resetSessionSynchronously()
+                    }
+                    val effectiveContextBlock = ggufInputContext(trimmedContext, history, maxContextChars, localChatContext)
 
-                // Pass raw system/context/user directly to LlamaBridge.*WithContext so native llamatik applies
-                // the GGUF chat template once (avoids double-wrapping prompt headers).
-                inferStartMs[0] = System.currentTimeMillis()
-                if (liteRt) {
-                    modelManager.liteRtRuntime.streamGenerate(
-                        systemPrompt, trimmedContext, userPrompt, history, localChatContext
-                    ).collect { streamCallback.onDelta(it) }
-                } else if (useJsonGrammar) {
-                    LlamaBridge.generateJsonStreamWithContext(
-                        systemPrompt = systemPrompt,
-                        contextBlock = effectiveContextBlock,
-                        userPrompt = userPrompt,
-                        jsonSchema = COMPACT_TOOL_JSON_SCHEMA,
-                        callback = streamCallback
-                    )
-                } else {
-                    LlamaBridge.generateStreamWithContext(
-                        systemPrompt = systemPrompt,
-                        contextBlock = effectiveContextBlock,
-                        userPrompt = userPrompt,
-                        callback = streamCallback
-                    )
-                }
+                    // Pass raw system/context/user directly to LlamaBridge.*WithContext so native llamatik applies
+                    // the GGUF chat template once (avoids double-wrapping prompt headers).
+                    inferStartMs[0] = System.currentTimeMillis()
+                    if (liteRt) {
+                        modelManager.liteRtRuntime.streamGenerate(
+                            systemPrompt, trimmedContext, effectiveUserPrompt, history, localChatContext
+                        ).collect { streamCallback.onDelta(it) }
+                    } else if (useJsonGrammar) {
+                        LlamaBridge.generateJsonStreamWithContext(
+                            systemPrompt = systemPrompt,
+                            contextBlock = effectiveContextBlock,
+                            userPrompt = effectiveUserPrompt,
+                            jsonSchema = COMPACT_TOOL_JSON_SCHEMA,
+                            callback = streamCallback
+                        )
+                    } else {
+                        LlamaBridge.generateStreamWithContext(
+                            systemPrompt = systemPrompt,
+                            contextBlock = effectiveContextBlock,
+                            userPrompt = effectiveUserPrompt,
+                            callback = streamCallback
+                        )
+                    }
 
-                if (doneSignal.compareAndSet(false, true)) {
-                    emitCompleted()
+                    if (doneSignal.compareAndSet(false, true)) {
+                        emitCompleted()
+                    }
+                }
+            } finally {
+                if (appliedToolTemp) {
+                    modelManager.applyInferenceTemperatureOverride(profile, null)
                 }
             }
         }
@@ -278,6 +319,8 @@ class LocalLlmEngine(
     }
 
     companion object {
+        private val QWEN3_REGEX = Regex("qwen[ ._-]*3", RegexOption.IGNORE_CASE)
+
         fun formatByArchitecture(arch: String, messages: List<Pair<String, String>>): String {
             return when {
                 arch.contains("llama") -> buildString {

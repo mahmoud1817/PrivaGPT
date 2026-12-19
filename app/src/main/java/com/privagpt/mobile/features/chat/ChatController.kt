@@ -708,7 +708,10 @@ class ChatController(
                         modelLabel = "Telegram draft", tokensPerSec = null, latencyMs = System.currentTimeMillis() - t0)
                     return@launch
                 }
-                if (document == null && imageUri == null && ActionIntentClassifier.isUnsupportedTelegramMessageRequest(prompt)) {
+                val tgFast = if (document == null && imageUri == null && !attachScreen && !attachWeb) {
+                    ActionIntentClassifier.tryFastDeterministicRoute(prompt)?.takeIf { it.tool == "telegram_message" }
+                } else null
+                if (document == null && imageUri == null && tgFast == null && ActionIntentClassifier.isUnsupportedTelegramMessageRequest(prompt)) {
                     chatDao.updateMessage(
                         messageId = assistantMsgId,
                         content = AppLocale.pick(
@@ -729,7 +732,14 @@ class ChatController(
                     if (fastCall != null) {
                         val reg = toolRepository.findByName(fastCall.tool)
                         if (chatFastRouteEligible(reg)) {
-                            if (chatToolNeedsConfirmation(keyStore.autoExecuteSafeTools, fastCall.tool, reg)) {
+                            if (chatToolNeedsConfirmation(
+                                    keyStore.autoExecuteSafeTools,
+                                    fastCall.tool,
+                                    reg,
+                                    keyStore.whatsappAutoApproveSend,
+                                    keyStore.globalAutoApproveAllActions
+                                )
+                            ) {
                                 val argsSummary = fastCall.args.entries.joinToString(", ") { "${it.key}=${it.value}" }
                                 val confirmText = AppLocale.pick(
                                     "مطلوب تأكيدك قبل تنفيذ الإجراء الحساس:\n• ${fastCall.tool}($argsSummary)",
@@ -950,7 +960,9 @@ class ChatController(
                             val baseContent = ReplyLanguageCleaner.stripUnrequestedTranslationNotes(rawBase, prompt)
                             val finalContent = if (document == null && ev.toolCalls.isNotEmpty()) {
                                 val execNotes = mutableListOf<String>()
-                                for (call in ev.toolCalls) {
+                                for (idx in ev.toolCalls.indices) {
+                                    val call = ev.toolCalls[idx]
+                                    val nextCall = ev.toolCalls.getOrNull(idx + 1)
                                     if (isChatToolBlockedForMode(activeMode, call.tool)) {
                                         execNotes.add(
                                             AppLocale.pick(
@@ -964,7 +976,9 @@ class ChatController(
                                     val needsConfirm = chatToolNeedsConfirmation(
                                         autoExecuteSafeTools = keyStore.autoExecuteSafeTools,
                                         toolName = call.tool,
-                                        registered = reg
+                                        registered = reg,
+                                        whatsappAutoApproveSend = keyStore.whatsappAutoApproveSend,
+                                        globalAutoApproveAllActions = keyStore.globalAutoApproveAllActions
                                     )
                                     if (needsConfirm && reg != null && reg.enabled) {
                                         proposedApprovals += call to AppLocale.pick(
@@ -978,6 +992,12 @@ class ChatController(
                                             )
                                         )
                                     } else {
+                                        if (chatRunSeq == myRunId) {
+                                            _chatStatus.value = AppLocale.pick(
+                                                "جارٍ تنفيذ ${call.tool} (${idx + 1}/${ev.toolCalls.size})...",
+                                                "Running ${call.tool} (${idx + 1}/${ev.toolCalls.size})..."
+                                            )
+                                        }
                                         val r = orchestrator.executeValidatedToolCall(
                                             call = call,
                                             bypassConfirmation = false,
@@ -986,6 +1006,11 @@ class ChatController(
                                         val mark = if (r.success) "✅" else "⚠️"
                                         val safeOutput = sanitizeChatToolOutput(activeMode, call.tool, r)
                                         execNotes.add("$mark [${call.tool} • ${r.latencyMs}ms]: $safeOutput")
+                                        if (!r.success) break
+                                        if (nextCall != null) {
+                                            val waitMs = com.privagpt.mobile.ai.orchestrator.SemanticPlan.transitionDelayMs(call.tool, nextCall.tool)
+                                            if (waitMs > 0L) kotlinx.coroutines.delay(waitMs)
+                                        }
                                     }
                                 }
                                 buildString {
@@ -1419,9 +1444,14 @@ internal fun chatFastRouteEligible(registered: ToolEntity?): Boolean =
 internal fun chatToolNeedsConfirmation(
     autoExecuteSafeTools: Boolean,
     toolName: String,
-    registered: ToolEntity?
-): Boolean = !autoExecuteSafeTools ||
-    registered == null ||
-    registered.requiresConfirmation ||
-    registered.kind != ToolKind.BUILTIN ||
-    toolName == "whatsapp_message"
+    registered: ToolEntity?,
+    whatsappAutoApproveSend: Boolean = false,
+    globalAutoApproveAllActions: Boolean = false
+): Boolean = when {
+    registered == null || !registered.enabled -> true
+    globalAutoApproveAllActions -> false
+    !autoExecuteSafeTools -> true
+    registered.requiresConfirmation || registered.kind != ToolKind.BUILTIN -> true
+    toolName == "whatsapp_message" && !whatsappAutoApproveSend -> true
+    else -> false
+}

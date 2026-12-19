@@ -611,6 +611,39 @@ class LocalModelManager(
     }
 
     /**
+     * Temporarily overrides GGUF sampling temperature inside an active inference lock (e.g. low
+     * temperature 0.15f for deterministic small-model tool calling). Call with null to restore.
+     */
+    internal fun applyInferenceTemperatureOverride(profile: HardwareProfile, temperatureOverride: Float?) {
+        if (_state.value.loadedFormat != LocalModelFormat.GGUF || _state.value.loadedModelPath == null) return
+        val ctxLen = keyStore.resolvedLocalContextSize(profile).coerceIn(512, maxOf(profile.recommendedContextSize, 4096))
+            .let { if (keyStore.localContextSize <= 0 && it > 2048) 2048 else it }
+        val threads = keyStore.resolvedLocalThreads(profile).coerceIn(1, profile.cpuCores)
+        val maxTokens = keyStore.resolvedGenerationMaxTokens(profile)
+        val temp = (temperatureOverride ?: keyStore.generationTemperature).coerceIn(0.0f, 1.5f)
+        val batchSize = when (profile.tier) {
+            DeviceTier.ENTRY -> 128
+            DeviceTier.MID -> 256
+            DeviceTier.FLAGSHIP -> 512
+        }
+        runCatching {
+            LlamaBridge.updateGenerateParams(
+                temperature = temp,
+                maxTokens = maxTokens,
+                topP = if (temperatureOverride != null) 0.85f else 0.92f,
+                topK = if (temperatureOverride != null) 20 else 40,
+                repeatPenalty = 1.12f,
+                contextLength = ctxLen,
+                numThreads = threads,
+                useMmap = true,
+                flashAttention = profile.tier != DeviceTier.ENTRY,
+                batchSize = batchSize,
+                gpuLayers = 0
+            )
+        }
+    }
+
+    /**
      * Applies updated temperature / maxTokens / ctxLen / threads to the native llama.cpp runtime
      * if a GGUF model is currently loaded (outside any in-flight generation).
      */

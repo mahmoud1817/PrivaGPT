@@ -19,6 +19,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.ContactsContract
 import android.provider.Settings
+import android.util.Log
 import androidx.core.content.ContextCompat
 import com.privagpt.mobile.ai.common.limitToolCalls
 import com.privagpt.mobile.ai.common.AiStreamEvent
@@ -49,12 +50,19 @@ import com.privagpt.mobile.domain.tools.ToolArgValidator
 import com.privagpt.mobile.domain.tools.ToolRegistryRepository
 import com.privagpt.mobile.features.assistanttrigger.AssistantPopupActivity
 import com.privagpt.mobile.features.circlesearch.CircleToSearchOverlayService
+import com.privagpt.mobile.features.directchat.ScreenCaptureMacro
+import com.privagpt.mobile.features.directchat.TelegramSendMacro
+import com.privagpt.mobile.features.directchat.WebPagePdfExporter
 import com.privagpt.mobile.features.directchat.WhatsAppAutomationManager
+import com.privagpt.mobile.features.directchat.WhatsAppSendMacro
 import com.privagpt.mobile.features.directchat.DirectChatEngine
 import com.privagpt.mobile.features.livesub.LiveSubtitleService
 import com.privagpt.mobile.features.screentranslate.ScreenTranslateOverlayService
 import com.privagpt.mobile.features.taskplanner.DelayedOpenRequest
 import com.privagpt.mobile.features.taskplanner.DelayedAppOpenScheduler
+import com.privagpt.mobile.features.taskplanner.EisenhowerQuadrant
+import com.privagpt.mobile.features.taskplanner.ScheduledActionManager
+import com.privagpt.mobile.features.taskplanner.TaskPlannerEngine
 import com.privagpt.mobile.features.superhub.SuperToolActivity
 import com.privagpt.mobile.features.superhub.SuperToolId
 import com.privagpt.mobile.service.accessibility.PrivaAccessibilityService
@@ -173,12 +181,13 @@ class PrivaAgentOrchestrator(
 
         // Skip sending heavy tool schemas to on-device local models on pure chat/writing prompts
         val rawTools = if (RequestRoutingEngine.wantsTools(isLocalPrimary, includeTools, userPrompt)) {
-            toolRepository.getEnabledTools(profile = profile, enforceTierCap = isLocalPrimary)
+            toolRepository.getEnabledTools(profile = profile, enforceTierCap = false)
         } else {
             emptyList()
         }
         val activeTools = if (isLocalPrimary && rawTools.isNotEmpty()) {
             RequestRoutingEngine.filterCompactToolsForLocal(rawTools, userPrompt, hasScreen = screenSnapshot != null)
+                .take(maxOf(profile.maxActiveTools, 12))
         } else {
             filterToolsForMode(rawTools, isLocalOnly = isLocalPrimary)
         }
@@ -207,7 +216,11 @@ class PrivaAgentOrchestrator(
         } else {
             emptyList()
         }
-        val installedHintLine = ""
+        val installedHintLine = if (isLocalPrimary && activeTools.any { it.name == "launch_app" }) {
+            installedAppRegistry.buildCompactAppHintLine(userPrompt, maxEntries = 8)
+        } else {
+            ""
+        }
 
         val openAiToolsJson = if (activeTools.isNotEmpty()) {
             toolRepository.buildOpenAiToolsArray(activeTools, installedAppEnum = installedEnum)
@@ -216,6 +229,11 @@ class PrivaAgentOrchestrator(
         }
         val compactLocalToolsBlock = if (activeTools.isNotEmpty()) {
             toolRepository.buildCompactToolPromptBlock(activeTools, installedAppHint = installedHintLine)
+        } else {
+            ""
+        }
+        val functionGemmaToolsBlock = if (isLocalPrimary && activeTools.isNotEmpty()) {
+            toolRepository.buildFunctionGemmaToolsBlock(activeTools, userPrompt)
         } else {
             ""
         }
@@ -243,6 +261,7 @@ class PrivaAgentOrchestrator(
                 tools = activeTools,
                 openAiToolsJson = openAiToolsJson,
                 compactLocalToolsBlock = compactLocalToolsBlock,
+                functionGemmaToolsBlock = functionGemmaToolsBlock,
                 screenSnapshot = screenSnapshot,
                 imageFile = screenshotFile,
                 profile = profile,
@@ -301,9 +320,10 @@ class PrivaAgentOrchestrator(
             ).also { logAudit(modeTag, it) }
         }
 
+        val allowBypass = bypassConfirmation || keyStore.globalAutoApproveAllActions
         if ((registered.requiresConfirmation ||
                 registered.kind == ToolKind.SHELL_TEMPLATE ||
-                registered.kind == ToolKind.INTENT_URI) && !bypassConfirmation) {
+                registered.kind == ToolKind.INTENT_URI) && !allowBypass) {
             return ToolExecutionResult(
                 success = false,
                 toolName = call.tool,
@@ -390,16 +410,24 @@ class PrivaAgentOrchestrator(
         )
 
         try {
-            // Fast deterministic pre-router for unambiguous commands (<15ms, zero LLM wait)
-            if (includeTools && screenshotFile == null && !captureLiveScreen && initialSnapshot == null) {
+            // Fast deterministic pre-router for unambiguous commands (<15ms, zero LLM wait).
+            // Single-shot macros (WhatsApp) need no screen, so they are routed even with live capture on.
+            if (includeTools && screenshotFile == null) {
                 val fastCall = ActionIntentClassifier.tryFastDeterministicRoute(
                     prompt = userPrompt,
                     customRules = CommandTriggerRegistry.currentRules(context)
-                )
+                )?.takeIf { (!captureLiveScreen && initialSnapshot == null) || canFastRouteWithLiveScreen(it.tool) }
+                Log.i(AGENT_TAG, "fast_route tool=${fastCall?.tool ?: "none"} liveScreen=$captureLiveScreen")
                 if (fastCall != null) {
                     val reg = toolRepository.findByName(fastCall.tool)
                     if (canFastRouteTool(reg)) {
-                        if (!canAutoExecuteTool(autoExecuteSafeTools = autoExecuteSafeTools, blockedByInjectionGuard = false, registered = reg)) {
+                        if (!canAutoExecuteTool(
+                                autoExecuteSafeTools = autoExecuteSafeTools,
+                                blockedByInjectionGuard = false,
+                                registered = reg,
+                                globalAutoApproveAllActions = keyStore.globalAutoApproveAllActions
+                            )
+                        ) {
                             emit(
                                 AgentLoopEvent.ConfirmationRequired(
                                     step = 1,
@@ -436,12 +464,16 @@ class PrivaAgentOrchestrator(
 
             for (step in (completedActionCount + 1)..stepCap) {
                 val screenNeeded = captureLiveScreen || (step == 1 && initialSnapshot != null)
+                val opportunisticLocalScreen = !captureLiveScreen && step > 1 && route == PreferredAiMode.LOCAL_GGUF
                 val currentSnapshot = when {
                     captureLiveScreen -> captureLiveSnapshot()
-                    step == 1 -> AgentScreenSafety.fresh(initialSnapshot, System.currentTimeMillis(), keyStore.customBlockedPackages)
+                    step == 1 && initialSnapshot != null -> AgentScreenSafety.fresh(initialSnapshot, System.currentTimeMillis(), keyStore.customBlockedPackages)
+                    opportunisticLocalScreen -> captureLiveSnapshot()
                     else -> null
                 }
-                if (screenNeeded && currentSnapshot == null) {
+                val ownAppStillForegroundOnFirstStep = step == 1 && stepHistory.isEmpty() &&
+                    captureLiveScreen && PrivaAccessibilityService.instance.value?.isOwnAppForeground() == true
+                if (screenNeeded && currentSnapshot == null && !ownAppStillForegroundOnFirstStep) {
                     emit(AgentLoopEvent.Error(AppLocale.pick(
                         "توقفت لأنني لم أتمكن من التحقق من محتوى الشاشة الحالية. لم أستخدم لقطة قديمة.",
                         "Stopped because the current screen could not be verified. No old snapshot was used."
@@ -455,6 +487,7 @@ class PrivaAgentOrchestrator(
                     )))
                     return@flow
                 }
+                Log.i(AGENT_TAG, "llm_call #$step mode=$route liveScreen=${currentSnapshot != null}")
                 val stepLabel = if (stepHistory.isEmpty()) "Thinking..." else "Step $step/$stepCap: Observing screen..."
                 emit(AgentLoopEvent.StepStarted(step, stepLabel))
                 AgentExecutionMonitor.updateStep(step, stepLabel, currentSnapshot?.pkg.orEmpty())
@@ -512,7 +545,14 @@ class PrivaAgentOrchestrator(
                     return@flow
                 }
 
-                if (detectedCalls.isEmpty()) {
+                val enabledNames = toolRepository.getEnabledTools(profile = profile, enforceTierCap = false)
+                    .map { it.name }.toSet()
+                val executionQueue = SemanticPlan.extractExecutionQueue(
+                    detectedCalls = detectedCalls,
+                    completedText = completedText,
+                    allowedTools = enabledNames
+                )
+                if (executionQueue.isEmpty()) {
                     val summaryPrefix = if (stepHistory.isNotEmpty()) {
                         stepHistory.joinToString("\n") { "• $it" } + "\n\n"
                     } else {
@@ -523,8 +563,8 @@ class PrivaAgentOrchestrator(
                 }
 
                 // An assistant provider may not opt itself into reading a new private screen.
-                if (detectedCalls.any { isScreenReadingTool(it.tool) } &&
-                    (!captureLiveScreen || currentSnapshot == null || route != PreferredAiMode.LOCAL_GGUF)
+                if (executionQueue.any { isScreenReadingTool(it.tool) } &&
+                    (route != PreferredAiMode.LOCAL_GGUF || (!captureLiveScreen && step == 1 && currentSnapshot == null))
                 ) {
                     emit(AgentLoopEvent.Error(AppLocale.pick(
                         "قراءة الشاشة من الأدوات تحتاج تشغيل التقاط الشاشة واختيار الوضع المحلي.",
@@ -532,19 +572,23 @@ class PrivaAgentOrchestrator(
                     )))
                     return@flow
                 }
-                val nextCall = detectedCalls.first()
-                val registered = toolRepository.findByName(nextCall.tool)
+
                 val blockedByInjectionGuard = injectionScan.suspicious
                 if (blockedByInjectionGuard) PrivacyFirewall.guard("prompt_guard", 1)
-                val canAutoExecute = canAutoExecuteTool(
-                    autoExecuteSafeTools = autoExecuteSafeTools,
-                    blockedByInjectionGuard = blockedByInjectionGuard,
-                    registered = registered
-                )
 
-                if (!canAutoExecute) {
+                // Check confirmation policy for the whole plan before starting step 1.
+                val needsConfirmCall = executionQueue.firstOrNull { call ->
+                    val reg = toolRepository.findByName(call.tool)
+                    !canAutoExecuteTool(
+                        autoExecuteSafeTools = autoExecuteSafeTools,
+                        blockedByInjectionGuard = blockedByInjectionGuard,
+                        registered = reg,
+                        globalAutoApproveAllActions = keyStore.globalAutoApproveAllActions
+                    )
+                }
+                if (needsConfirmCall != null) {
                     val reason = if (blockedByInjectionGuard) {
-                        "Prompt-Injection Guard paused '${nextCall.tool}' because suspicious directive text appeared on screen (${injectionScan.matchedSignals.joinToString()}). Review before approving:"
+                        "Prompt-Injection Guard paused '${needsConfirmCall.tool}' because suspicious directive text appeared on screen (${injectionScan.matchedSignals.joinToString()}). Review before approving:"
                     } else {
                         completedText.ifBlank { "Tool execution requires your confirmation:" }
                     }
@@ -552,28 +596,72 @@ class PrivaAgentOrchestrator(
                         AgentLoopEvent.ConfirmationRequired(
                             step = step,
                             text = reason,
-                            calls = detectedCalls
+                            calls = executionQueue
                         )
                     )
                     return@flow
                 }
 
-                AgentExecutionMonitor.updateStep(step, "Step $step/$stepCap: ${nextCall.tool}", currentSnapshot?.pkg.orEmpty())
-                emit(AgentLoopEvent.ToolStarted(step, nextCall))
-                val execResult = executeValidatedToolCall(
-                    call = nextCall,
-                    bypassConfirmation = false,
-                    modeTag = modeTag
-                )
-                emit(AgentLoopEvent.ToolCompleted(step, nextCall, execResult))
-                stepHistory.add(formatStepHistory(nextCall, execResult))
+                // Deterministic execution of the entire semantic plan with smart transitions.
+                // Zero extra LLM calls on the happy path; if a step fails, re-enter the LLM once
+                // with stepHistory for semantic recovery.
+                var planAllOk = true
+                var lastRes: ToolExecutionResult? = null
+                var lastCall: ToolCallRequest? = null
+                for (i in executionQueue.indices) {
+                    val call = executionQueue[i]
+                    val nextInPlan = executionQueue.getOrNull(i + 1)
+                    val displayStep = step + i
+                    AgentExecutionMonitor.updateStep(
+                        displayStep,
+                        "Plan ${i + 1}/${executionQueue.size}: ${call.tool}",
+                        currentSnapshot?.pkg.orEmpty()
+                    )
+                    emit(AgentLoopEvent.ToolStarted(displayStep, call))
+                    val execResult = executeValidatedToolCall(
+                        call = call,
+                        bypassConfirmation = false,
+                        modeTag = modeTag
+                    )
+                    emit(AgentLoopEvent.ToolCompleted(displayStep, call, execResult))
+                    stepHistory.add(formatStepHistory(call, execResult))
+                    Log.i(AGENT_TAG, "plan_step ${i + 1}/${executionQueue.size} tool=${call.tool} success=${execResult.success} ms=${execResult.latencyMs}")
+                    lastRes = execResult
+                    lastCall = call
 
-                if (!execResult.success && step >= stepCap) {
-                    emit(AgentLoopEvent.Finished("Stopped after error: ${execResult.output}"))
+                    if (!execResult.success) {
+                        planAllOk = false
+                        break
+                    }
+                    if (nextInPlan != null) {
+                        val waitMs = SemanticPlan.transitionDelayMs(call.tool, nextInPlan.tool)
+                        if (waitMs > 0L) delay(waitMs)
+                    }
+                }
+
+                if (lastCall != null && lastRes != null && SemanticPlan.shouldFinishAfterQueue(
+                        queueSize = executionQueue.size,
+                        allSucceeded = planAllOk,
+                        lastTool = lastCall.tool,
+                        singleShotTools = SINGLE_SHOT_TOOLS
+                    )
+                ) {
+                    val summary = if (executionQueue.size == 1) {
+                        val mark = if (lastRes.success) "✅" else "⚠️"
+                        "$mark [${lastCall.tool} • ${lastRes.latencyMs}ms]\n${lastRes.output}"
+                    } else {
+                        "✅ Completed ${executionQueue.size} steps:\n" + stepHistory.joinToString("\n") { "• $it" }
+                    }
+                    emit(AgentLoopEvent.Finished(summary))
                     return@flow
                 }
 
-                delay(settleDelayMs(nextCall.tool))
+                if (!planAllOk && step >= stepCap) {
+                    emit(AgentLoopEvent.Finished("Stopped after error: ${lastRes?.output.orEmpty()}"))
+                    return@flow
+                }
+
+                delay(settleDelayMs(lastCall?.tool.orEmpty()))
             }
 
             emit(
@@ -623,38 +711,225 @@ class PrivaAgentOrchestrator(
         return when (toolName.lowercase(Locale.ROOT)) {
             "browser_search" -> {
                 val query = args["query"].orEmpty().trim()
+                val afterAction = args["afterAction"].orEmpty().trim().lowercase(Locale.ROOT)
+                val folder = args["folder"].orEmpty().trim()
+                val delayMinutes = (args["delayMinutes"]?.toIntOrNull() ?: 0).coerceIn(0, 7 * 24 * 60)
                 if (query.isBlank()) {
                     ToolExecutionResult(false, toolName, "Missing search query", 0)
+                } else if (delayMinutes > 0) {
+                    val label = AppLocale.pick("بحث المتصفح: $query", "Browser search: $query", context)
+                    val schedArgs = linkedMapOf("query" to query).apply {
+                        if (afterAction.isNotBlank()) put("afterAction", afterAction)
+                        if (folder.isNotBlank()) put("folder", folder)
+                    }
+                    scheduleGenericToolAction(toolName, schedArgs, label, delayMinutes, start)
                 } else {
                     val searchUri = Uri.parse("https://www.google.com/search?q=${Uri.encode(query)}")
-                    launchUriWithBrowserPreference(toolName, searchUri, start, "Opened browser search for '$query'")
+                    val navRes = launchUriWithBrowserPreference(toolName, searchUri, start, "Opened browser search for '$query'")
+                    if (!navRes.success || afterAction.isBlank() || afterAction == "none") {
+                        navRes
+                    } else {
+                        delay(2_800L)
+                        val capOutcome = when (afterAction) {
+                            "pdf", "save_pdf", "save_screen_pdf" -> ScreenCaptureMacro.saveScreenPdf(context, query, folder)
+                            else -> ScreenCaptureMacro.takeScreenshot(context)
+                        }
+                        ToolExecutionResult(
+                            success = capOutcome.success,
+                            toolName = toolName,
+                            output = "${navRes.output}\n${capOutcome.message}",
+                            latencyMs = System.currentTimeMillis() - start
+                        )
+                    }
                 }
+            }
+            "send_message" -> {
+                val app = args["app"].orEmpty().trim().lowercase(Locale.ROOT)
+                val target = args["target"].orEmpty().trim()
+                val msg = args["message"].orEmpty().trim()
+                val delayMinutes = (args["delayMinutes"]?.toIntOrNull() ?: 0).coerceIn(0, 24 * 60)
+                blockedExternalHandoff(toolName, start)?.let { return it }
+                when {
+                    app.contains("whats") || app.contains("واتس") || app == "wa" ->
+                        executeWhatsAppMacro(toolName, target, msg, start, delayMinutes = delayMinutes)
+                    app.contains("tele") || app.contains("تيلي") || app.contains("تلج") || app == "tg" -> {
+                        val tgTarget = target.ifBlank { "saved messages" }
+                        if (delayMinutes > 0) {
+                            val label = AppLocale.pick("تيليجرام ← $tgTarget", "Telegram → $tgTarget", context)
+                            scheduleGenericToolAction(
+                                "telegram_message",
+                                mapOf("target" to tgTarget, "message" to msg),
+                                label,
+                                delayMinutes,
+                                start
+                            )
+                        } else {
+                            val outcome = TelegramSendMacro.prepare(context, tgTarget, msg)
+                            ToolExecutionResult(outcome.success, toolName, outcome.message, System.currentTimeMillis() - start)
+                        }
+                    }
+                    else -> {
+                        // Generic semantic fallback for any other messaging app.
+                        val launchRes = executeSmartLaunchApp(toolName, app, start)
+                        if (!launchRes.success) launchRes else {
+                            delay(1_000L)
+                            val a11y = PrivaAccessibilityService.instance.value
+                            if (a11y == null) {
+                                ToolExecutionResult(false, toolName, AppLocale.pick(
+                                    "فتحت $app لكن إرسال الرسالة يحتاج تفعيل إمكانية الوصول.",
+                                    "Opened $app, but sending requires Accessibility enabled."
+                                ), System.currentTimeMillis() - start)
+                            } else {
+                                if (target.isNotBlank()) {
+                                    a11y.tapText(target, excludeOwnApp = true)
+                                    delay(700L)
+                                }
+                                val typed = a11y.inputTextIntoFocusedOrFirstEditable(msg, excludeOwnApp = true)
+                                if (typed.first && keyStore.globalAutoApproveAllActions) {
+                                    delay(300L)
+                                    a11y.tapFirstMatchingIdOrText(
+                                        resourceIdSuffixes = listOf("send", "conversation_send_button"),
+                                        textOrDescNeedles = listOf("Send", "إرسال", "ارسال"),
+                                        excludeOwnApp = true
+                                    )
+                                }
+                                ToolExecutionResult(typed.first, toolName, typed.second, System.currentTimeMillis() - start)
+                            }
+                        }
+                    }
+                }
+            }
+            "telegram_message" -> {
+                val target = args["target"].orEmpty().trim().ifBlank { "saved messages" }
+                val msg = args["message"].orEmpty().trim()
+                val delayMinutes = (args["delayMinutes"]?.toIntOrNull() ?: 0).coerceIn(0, 7 * 24 * 60)
+                blockedExternalHandoff(toolName, start)?.let { return it }
+                if (delayMinutes > 0) {
+                    if (msg.isBlank()) {
+                        ToolExecutionResult(false, toolName, AppLocale.pick("نص الرسالة مطلوب للجدولة.", "Message text is required to schedule."), System.currentTimeMillis() - start)
+                    } else {
+                        val label = AppLocale.pick("تيليجرام ← $target", "Telegram → $target", context)
+                        scheduleGenericToolAction(toolName, mapOf("target" to target, "message" to msg), label, delayMinutes, start)
+                    }
+                } else {
+                    val outcome = TelegramSendMacro.prepare(context, target, msg)
+                    val latency = System.currentTimeMillis() - start
+                    Log.i(TelegramSendMacro.TAG, "telegram_message done success=${outcome.success} route=${outcome.route} totalMs=$latency")
+                    ToolExecutionResult(outcome.success, toolName, outcome.message, latency)
+                }
+            }
+            "make_call" -> {
+                val target = args["target"].orEmpty().trim()
+                val delayMinutes = (args["delayMinutes"]?.toIntOrNull() ?: 0).coerceIn(0, 7 * 24 * 60)
+                executeMakeCall(toolName, target, delayMinutes, start)
+            }
+            "manage_task" -> {
+                val action = args["action"].orEmpty().trim().lowercase(Locale.ROOT).ifBlank { "add" }
+                val title = args["title"].orEmpty().trim()
+                val priority = args["priority"].orEmpty().trim().lowercase(Locale.ROOT)
+                executeManageTask(toolName, action, title, priority, start)
+            }
+            "take_screenshot" -> {
+                val delayMs = (args["delayMs"]?.toLongOrNull() ?: 0L).coerceIn(0L, 10_000L)
+                if (delayMs > 0L) delay(delayMs)
+                val outcome = ScreenCaptureMacro.takeScreenshot(context)
+                ToolExecutionResult(outcome.success, toolName, outcome.message, System.currentTimeMillis() - start)
+            }
+            "save_screen_pdf" -> {
+                val delayMs = (args["delayMs"]?.toLongOrNull() ?: 0L).coerceIn(0L, 10_000L)
+                if (delayMs > 0L) delay(delayMs)
+                val title = args["title"].orEmpty()
+                val folder = args["folder"].orEmpty().trim()
+                val outcome = ScreenCaptureMacro.saveScreenPdf(context, title, folder)
+                ToolExecutionResult(outcome.success, toolName, outcome.message, System.currentTimeMillis() - start)
             }
             "youtube_search" -> {
                 val query = args["query"].orEmpty().trim()
+                val delayMinutes = (args["delayMinutes"]?.toIntOrNull() ?: 0).coerceIn(0, 7 * 24 * 60)
                 if (query.isBlank()) {
                     ToolExecutionResult(false, toolName, "Missing YouTube search query", 0)
+                } else if (delayMinutes > 0) {
+                    val label = AppLocale.pick("بحث يوتيوب: $query", "YouTube search: $query", context)
+                    scheduleGenericToolAction(toolName, mapOf("query" to query), label, delayMinutes, start)
                 } else {
                     executeYouTubeSearch(toolName, query, start)
                 }
             }
             "open_url" -> {
                 val raw = args["url"].orEmpty().trim()
+                val afterAction = args["afterAction"].orEmpty().trim().lowercase(Locale.ROOT)
+                val folder = args["folder"].orEmpty().trim()
+                val delayMinutes = (args["delayMinutes"]?.toIntOrNull() ?: 0).coerceIn(0, 7 * 24 * 60)
                 if (raw.isBlank()) {
                     ToolExecutionResult(false, toolName, "Missing URL", 0)
                 } else {
                     val normalized = if (raw.startsWith("http://", true) || raw.startsWith("https://", true)) raw else "https://$raw"
-                    launchUriWithBrowserPreference(toolName, Uri.parse(normalized), start, "Opened URL: $normalized")
+                    if (delayMinutes > 0) {
+                        val isPdf = afterAction in setOf("pdf", "save_pdf", "save_screen_pdf")
+                        val folderSuffix = if (folder.isNotBlank()) " → $folder" else ""
+                        val label = if (isPdf) {
+                            AppLocale.pick("تحويل رابط إلى PDF: $normalized$folderSuffix", "URL to PDF: $normalized$folderSuffix", context)
+                        } else {
+                            AppLocale.pick("فتح رابط: $normalized", "Open URL: $normalized", context)
+                        }
+                        val schedArgs = linkedMapOf("url" to normalized).apply {
+                            if (afterAction.isNotBlank()) put("afterAction", afterAction)
+                            if (folder.isNotBlank()) put("folder", folder)
+                        }
+                        scheduleGenericToolAction(toolName, schedArgs, label, delayMinutes, start)
+                    } else if (afterAction in setOf("pdf", "save_pdf", "save_screen_pdf")) {
+                        // Headless full-page WebView-to-PDF export (works even in background / locked screen / Honor MagicOS)
+                        val pdfRes = WebPagePdfExporter.exportUrlToPdf(context, normalized, folder)
+                        if (pdfRes.success) {
+                            ToolExecutionResult(true, toolName, pdfRes.message, System.currentTimeMillis() - start)
+                        } else {
+                            // Fallback: open in browser + Accessibility screen PDF if WebView couldn't fetch
+                            val navRes = launchUriWithBrowserPreference(toolName, Uri.parse(normalized), start, "Opened URL: $normalized")
+                            if (!navRes.success) {
+                                ToolExecutionResult(false, toolName, pdfRes.message, System.currentTimeMillis() - start)
+                            } else {
+                                delay(3_000L)
+                                val hostTitle = runCatching { Uri.parse(normalized).host.orEmpty() }.getOrDefault("page")
+                                val capOutcome = ScreenCaptureMacro.saveScreenPdf(context, hostTitle, folder)
+                                ToolExecutionResult(
+                                    success = capOutcome.success,
+                                    toolName = toolName,
+                                    output = "${navRes.output}\n${capOutcome.message}",
+                                    latencyMs = System.currentTimeMillis() - start
+                                )
+                            }
+                        }
+                    } else {
+                        val navRes = launchUriWithBrowserPreference(toolName, Uri.parse(normalized), start, "Opened URL: $normalized")
+                        if (!navRes.success || afterAction != "screenshot") {
+                            navRes
+                        } else {
+                            delay(2_800L)
+                            val capOutcome = ScreenCaptureMacro.takeScreenshot(context)
+                            ToolExecutionResult(
+                                success = capOutcome.success,
+                                toolName = toolName,
+                                output = "${navRes.output}\n${capOutcome.message}",
+                                latencyMs = System.currentTimeMillis() - start
+                            )
+                        }
+                    }
                 }
             }
             "whatsapp_message" -> {
                 val target = args["target"].orEmpty().trim()
                 val msg = args["message"].orEmpty().trim()
-                executeWhatsAppMacro(toolName, target, msg, start)
+                val delayMinutes = (args["delayMinutes"]?.toIntOrNull() ?: 0).coerceIn(0, 24 * 60)
+                executeWhatsAppMacro(toolName, target, msg, start, delayMinutes = delayMinutes)
             }
             "launch_app" -> {
                 val target = (args["packageName"] ?: args["app"]).orEmpty().trim()
-                executeSmartLaunchApp(toolName, target, start)
+                val delayMinutes = (args["delayMinutes"]?.toIntOrNull() ?: 0).coerceIn(0, 7 * 24 * 60)
+                if (delayMinutes > 0) {
+                    executeDelayedLaunchApp(toolName, target, delayMinutes, start)
+                } else {
+                    executeSmartLaunchApp(toolName, target, start)
+                }
             }
             "wait" -> {
                 val ms = (args["ms"]?.toLongOrNull() ?: 1000L).coerceIn(200L, 5000L)
@@ -689,7 +964,8 @@ class PrivaAgentOrchestrator(
         if (canOpenApp) {
             blockedExternalHandoff(toolName, start)?.let { return it }
             runCatching {
-                context.startActivity(ytAppIntent)
+                val launcherCtx = PrivaAccessibilityService.instance.value ?: context
+                runCatching { launcherCtx.startActivity(ytAppIntent) }.onFailure { context.startActivity(ytAppIntent) }
                 return ToolExecutionResult(true, toolName, "Searched YouTube app for '$query'", System.currentTimeMillis() - start)
             }
         }
@@ -698,6 +974,8 @@ class PrivaAgentOrchestrator(
     }
 
     fun handleDelayedOpenPrompt(prompt: String): String? {
+        if (ActionIntentClassifier.isWhatsAppMessagingRequest(prompt)) return null
+        if (ActionIntentClassifier.tryFastDeterministicRoute(prompt) != null) return null
         val request = DelayedOpenRequest.parse(prompt)
         if (request == null) {
             if (!DelayedOpenRequest.looksLikeDelayedOpen(prompt)) return null
@@ -892,35 +1170,262 @@ class PrivaAgentOrchestrator(
         )
     }
 
+    private fun scheduleGenericToolAction(
+        toolName: String,
+        args: Map<String, String>,
+        label: String,
+        delayMinutes: Int,
+        start: Long
+    ): ToolExecutionResult {
+        val scheduled = ScheduledActionManager.schedule(
+            context = context,
+            tool = toolName,
+            args = args,
+            label = label,
+            delayMinutes = delayMinutes
+        )
+        val whenStr = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT)
+            .format(java.util.Date(scheduled.triggerAtEpochMs))
+        val msg = AppLocale.pick(
+            "⏰ تم جدولة «$label» بعد $delayMinutes دقيقة ($whenStr). سيُنفّذ تلقائياً عند الموعد.",
+            "⏰ Scheduled '$label' in $delayMinutes min ($whenStr). It will run automatically when due.",
+            context
+        )
+        return ToolExecutionResult(true, toolName, msg, System.currentTimeMillis() - start)
+    }
+
+    private suspend fun executeMakeCall(
+        toolName: String,
+        rawTarget: String,
+        delayMinutes: Int,
+        start: Long
+    ): ToolExecutionResult {
+        val clean = rawTarget.trim()
+        if (clean.isEmpty()) {
+            return ToolExecutionResult(false, toolName, AppLocale.pick("حدد اسم جهة الاتصال أو الرقم.", "Specify a contact name or phone number.", context), 0L)
+        }
+        val match = WhatsAppAutomationManager.resolveBestContactOrPhone(context, clean)
+        if (delayMinutes > 0) {
+            val label = AppLocale.pick("اتصال بـ ${match?.displayName ?: clean}", "Call ${match?.displayName ?: clean}", context)
+            return scheduleGenericToolAction(
+                toolName = toolName,
+                args = mapOf("target" to (match?.rawPhone?.ifBlank { clean } ?: clean)),
+                label = label,
+                delayMinutes = delayMinutes,
+                start = start
+            )
+        }
+        val dialNumber = match?.rawPhone?.ifBlank { "+${match.normalizedDigits}" }
+            ?: clean.filter { it.isDigit() || it == '+' }.takeIf { it.count(Char::isDigit) >= 3 }
+            ?: return ToolExecutionResult(
+                false,
+                toolName,
+                AppLocale.pick("تعذّر العثور على رقم لـ «$clean». تأكد من إذن جهات الاتصال أو اكتب الرقم.", "Could not find a phone number for '$clean'. Check Contacts permission or enter the number.", context),
+                System.currentTimeMillis() - start
+            )
+        val dialIntent = Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", dialNumber, null))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val launcherCtx = PrivaAccessibilityService.instance.value ?: context
+        val opened = runCatching { launcherCtx.startActivity(dialIntent) }
+            .recoverCatching { context.startActivity(dialIntent) }
+            .isSuccess
+        if (!opened) {
+            return ToolExecutionResult(false, toolName, AppLocale.pick("تعذّر فتح تطبيق الهاتف.", "Could not open the phone dialer.", context), System.currentTimeMillis() - start)
+        }
+        val displayLabel = match?.displayName ?: dialNumber
+        val a11y = PrivaAccessibilityService.instance.value
+        if (keyStore.globalAutoApproveAllActions && a11y != null) {
+            delay(850L)
+            val tapped = a11y.tapFirstMatchingIdOrText(
+                resourceIdSuffixes = listOf("dialpad_floating_action_button", "floating_action_button", "dialButton", "call_button"),
+                textOrDescNeedles = listOf("اتصال", "مكالمة", "Call", "Dial"),
+                excludeOwnApp = true
+            )
+            if (tapped.first) {
+                return ToolExecutionResult(
+                    true,
+                    toolName,
+                    AppLocale.pick("📞 جارٍ الاتصال بـ $displayLabel ($dialNumber).", "📞 Calling $displayLabel ($dialNumber).", context),
+                    System.currentTimeMillis() - start
+                )
+            }
+        }
+        return ToolExecutionResult(
+            true,
+            toolName,
+            AppLocale.pick("📞 فتحت شاشة الاتصال بالرقم $displayLabel ($dialNumber).", "📞 Opened dialer for $displayLabel ($dialNumber).", context),
+            System.currentTimeMillis() - start
+        )
+    }
+
+    private fun executeManageTask(
+        toolName: String,
+        action: String,
+        title: String,
+        priority: String,
+        start: Long
+    ): ToolExecutionResult {
+        val prefs = context.getSharedPreferences("privagpt_tasks_planner", Context.MODE_PRIVATE)
+        val current = TaskPlannerEngine.decodeList(prefs.getString("tasks_json", null))
+        fun saveTasks(list: List<com.privagpt.mobile.features.taskplanner.TaskItem>) {
+            prefs.edit().putString("tasks_json", TaskPlannerEngine.encodeList(list)).apply()
+        }
+        return when (action) {
+            "list" -> {
+                if (current.isEmpty()) {
+                    ToolExecutionResult(true, toolName, AppLocale.pick("📋 لا توجد مهام مسجلة حالياً.", "📋 No tasks recorded yet.", context), System.currentTimeMillis() - start)
+                } else {
+                    val active = current.filterNot { it.completed }
+                    val doneCount = current.size - active.size
+                    val lines = active.take(10).mapIndexed { i, t -> "${i + 1}. [${t.quadrant.badgeAr}] ${t.title}" }
+                    val summary = AppLocale.pick(
+                        "📋 المهام النشطة (${active.size}) • المكتملة ($doneCount):\n${lines.joinToString("\n").ifBlank { "كل المهام مكتملة ✅" }}",
+                        "📋 Active tasks (${active.size}) • Completed ($doneCount):\n${lines.joinToString("\n").ifBlank { "All tasks completed ✅" }}",
+                        context
+                    )
+                    ToolExecutionResult(true, toolName, summary, System.currentTimeMillis() - start)
+                }
+            }
+            "complete" -> {
+                if (title.isBlank()) {
+                    return ToolExecutionResult(false, toolName, AppLocale.pick("حدد اسم المهمة لإكمالها.", "Specify which task to complete.", context), 0L)
+                }
+                val match = current.firstOrNull { !it.completed && it.title.contains(title, ignoreCase = true) }
+                    ?: current.firstOrNull { it.title.contains(title, ignoreCase = true) }
+                    ?: return ToolExecutionResult(false, toolName, AppLocale.pick("لم أجد مهمة باسم «$title».", "Could not find a task matching '$title'.", context), System.currentTimeMillis() - start)
+                saveTasks(current.map { if (it.id == match.id) it.copy(completed = true) else it })
+                ToolExecutionResult(true, toolName, AppLocale.pick("✅ تم إكمال المهمة: ${match.title}", "✅ Marked task complete: ${match.title}", context), System.currentTimeMillis() - start)
+            }
+            "delete" -> {
+                if (title.isBlank()) {
+                    return ToolExecutionResult(false, toolName, AppLocale.pick("حدد اسم المهمة لحذفها.", "Specify which task to delete.", context), 0L)
+                }
+                val match = current.firstOrNull { it.title.contains(title, ignoreCase = true) }
+                    ?: return ToolExecutionResult(false, toolName, AppLocale.pick("لم أجد مهمة باسم «$title».", "Could not find a task matching '$title'.", context), System.currentTimeMillis() - start)
+                saveTasks(current.filterNot { it.id == match.id })
+                ToolExecutionResult(true, toolName, AppLocale.pick("🗑️ تم حذف المهمة: ${match.title}", "🗑️ Deleted task: ${match.title}", context), System.currentTimeMillis() - start)
+            }
+            else -> {
+                if (title.isBlank()) {
+                    return ToolExecutionResult(false, toolName, AppLocale.pick("اكتب عنوان المهمة لإضافتها.", "Provide a task title to add.", context), 0L)
+                }
+                val fallbackQuad = when {
+                    priority.contains("urgent") || priority.contains("عاجل") -> EisenhowerQuadrant.URGENT_IMPORTANT
+                    priority.contains("quick") || priority.contains("سريع") -> EisenhowerQuadrant.QUICK_DELEGATE
+                    priority.contains("later") || priority.contains("لاحق") || priority.contains("مؤجل") -> EisenhowerQuadrant.LATER
+                    else -> EisenhowerQuadrant.IMPORTANT
+                }
+                val item = TaskPlannerEngine.parseQuickTask(title, System.currentTimeMillis(), fallbackQuad)
+                    ?: return ToolExecutionResult(false, toolName, "Invalid task title", 0L)
+                saveTasks(listOf(item) + current)
+                ToolExecutionResult(
+                    true,
+                    toolName,
+                    AppLocale.pick("✅ تمت إضافة المهمة [${item.quadrant.badgeAr}]: ${item.title}", "✅ Added task [${item.quadrant.badgeAr}]: ${item.title}", context),
+                    System.currentTimeMillis() - start
+                )
+            }
+        }
+    }
+
+    private fun executeDelayedLaunchApp(
+        toolName: String,
+        rawTarget: String,
+        delayMinutes: Int,
+        start: Long
+    ): ToolExecutionResult {
+        val lookup = installedAppRegistry.resolveLaunchTarget(rawTarget)
+        val pkg = lookup.packageName ?: return ToolExecutionResult(
+            false,
+            toolName,
+            AppLocale.pick(
+                "تعذّر تحديد التطبيق «$rawTarget» لجدولة فتحه. اكتب الاسم الكامل.",
+                "Couldn't identify installed app '$rawTarget' to schedule opening."
+            ),
+            System.currentTimeMillis() - start
+        )
+        val label = installedAppRegistry.getInstalledApps().firstOrNull { it.packageName == pkg }?.label ?: pkg
+        return when (val result = DelayedAppOpenScheduler.schedule(context, pkg, label, delayMinutes * 60_000L)) {
+            is DelayedAppOpenScheduler.Result.Scheduled -> {
+                val whenDue = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(result.dueAtMs))
+                val msg = AppLocale.pick(
+                    "⏰ تم جدولة تذكير لفتح $label بعد $delayMinutes دقيقة ($whenDue).",
+                    "⏰ Scheduled a reminder to open $label in $delayMinutes min ($whenDue)."
+                )
+                ToolExecutionResult(true, toolName, msg, System.currentTimeMillis() - start)
+            }
+            DelayedAppOpenScheduler.Result.Failed.NOTIFICATIONS_OFF -> ToolExecutionResult(
+                false,
+                toolName,
+                AppLocale.pick(
+                    "لم تتم الجدولة. فعّل إشعارات PrivaGPT أولًا.",
+                    "Nothing scheduled. Enable PrivaGPT notifications first."
+                ),
+                System.currentTimeMillis() - start
+            )
+            else -> ToolExecutionResult(
+                false,
+                toolName,
+                AppLocale.pick("تعذّرت جدولة فتح $label.", "Could not schedule opening $label."),
+                System.currentTimeMillis() - start
+            )
+        }
+    }
+
     private suspend fun executeWhatsAppMacro(
         toolName: String,
         target: String,
         msg: String,
-        start: Long
+        start: Long,
+        delayMinutes: Int = 0
     ): ToolExecutionResult {
-        fun failure(message: String) = ToolExecutionResult(false, toolName, message, System.currentTimeMillis() - start)
-        if (target.isBlank() || msg.isBlank()) return failure("A recipient and message are required. Nothing was sent.")
-        val waPkg = WhatsAppAutomationManager.resolveInstalledWhatsAppPackage(context)
-            ?: return failure("WhatsApp is not installed. Nothing was sent.")
-        val hit = if (target.none(Char::isLetter)) {
-            WhatsAppAutomationManager.resolveBestContactOrPhone(context, target)
-        } else {
-            WhatsAppAutomationManager.searchContacts(context, target, limit = 20)
-                .filter { it.displayName.trim().equals(target.trim(), ignoreCase = true) }
-                .distinctBy { it.normalizedDigits }.singleOrNull()
-        } ?: return failure("No unique exact WhatsApp contact. Use the phone number or the exact saved name. Nothing was sent.")
         blockedExternalHandoff(toolName, start)?.let { return it }
-        val opened = runCatching {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(DirectChatEngine.buildWhatsAppUrl(hit.normalizedDigits, msg))).apply {
-                setPackage(waPkg)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            })
-        }.isSuccess
-        if (!opened) return failure("Could not open a WhatsApp draft. Nothing was sent.")
-        return ToolExecutionResult(true, toolName, AppLocale.pick(
-            "فتحت واتساب لتجهيز المسودة لـ ${hit.displayName}. راجع الاسم والنص واضغط إرسال. لم تُرسل الرسالة.",
-            "Opened WhatsApp for a draft to ${hit.displayName}. Verify the recipient and text, then tap Send. Nothing was sent."
-        ), System.currentTimeMillis() - start)
+        if (delayMinutes > 0) {
+            val cleanTarget = target.trim()
+            val cleanMsg = msg.trim()
+            if (cleanTarget.isEmpty() || cleanMsg.isEmpty()) {
+                return ToolExecutionResult(
+                    false,
+                    toolName,
+                    AppLocale.pick("لازم اسم جهة الاتصال ونص الرسالة للجدولة.", "Recipient and message text are required to schedule."),
+                    System.currentTimeMillis() - start
+                )
+            }
+            val contact = if (cleanTarget.none(Char::isLetter)) {
+                WhatsAppAutomationManager.resolveBestContactOrPhone(context, cleanTarget)
+            } else {
+                WhatsAppSendMacro.pickContact(cleanTarget, WhatsAppAutomationManager.searchContacts(context, cleanTarget, limit = 10))
+            }
+            val triggerAt = System.currentTimeMillis() + delayMinutes * 60_000L
+            val autoSend = keyStore.globalAutoApproveAllActions || keyStore.whatsappAutoApproveSend
+            val recipientLabel = contact?.displayName ?: cleanTarget
+            val item = com.privagpt.mobile.features.directchat.ScheduledWhatsAppMessage(
+                id = java.util.UUID.randomUUID().toString(),
+                recipientName = recipientLabel,
+                normalizedDigits = contact?.normalizedDigits.orEmpty(),
+                message = cleanMsg,
+                triggerAtEpochMs = triggerAt,
+                autoSend = autoSend,
+                repeatDaily = false
+            )
+            WhatsAppAutomationManager.scheduleMessage(context, item)
+            val whenStr = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(triggerAt))
+            val noteAr = if (autoSend) "سيُفتح واتساب وتُرسل الرسالة تلقائياً عبر إمكانية الوصول." else "ستُجهّز الرسالة وتظهر للموافقة عند الموعد."
+            val noteEn = if (autoSend) "WhatsApp will open and send automatically via Accessibility." else "The draft will be prepared for your confirmation at the scheduled time."
+            val reply = AppLocale.pick(
+                "⏰ تم جدولة رسالة واتساب إلى «$recipientLabel» بعد $delayMinutes دقيقة ($whenStr):\n«$cleanMsg»\n$noteAr",
+                "⏰ Scheduled WhatsApp message to '$recipientLabel' in $delayMinutes min ($whenStr):\n\"$cleanMsg\"\n$noteEn"
+            )
+            val latency = System.currentTimeMillis() - start
+            Log.i(WhatsAppSendMacro.TAG, "whatsapp_message scheduled delayMin=$delayMinutes contactFound=${contact != null} autoSend=$autoSend ms=$latency")
+            return ToolExecutionResult(true, toolName, reply, latency)
+        }
+        // One deterministic Kotlin macro: contacts + deep link, or wait-for-node search inside
+        // WhatsApp. No model round-trips; Send is only pressed after the user's confirmation tap.
+        val outcome = WhatsAppSendMacro.prepare(context, target, msg)
+        val latency = System.currentTimeMillis() - start
+        Log.i(WhatsAppSendMacro.TAG, "whatsapp_message done success=${outcome.success} route=${outcome.route} totalMs=$latency")
+        return ToolExecutionResult(outcome.success, toolName, outcome.message, latency)
     }
 
     private suspend fun waitForForegroundPackage(
@@ -1002,7 +1507,9 @@ class PrivaAgentOrchestrator(
     private fun launchPackageViaAndroidIntent(pkg: String): Boolean = runCatching {
         val launchIntent = context.packageManager.getLaunchIntentForPackage(pkg) ?: return@runCatching false
         launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        context.startActivity(launchIntent)
+        val launcherCtx = PrivaAccessibilityService.instance.value ?: context
+        runCatching { launcherCtx.startActivity(launchIntent) }
+            .onFailure { context.startActivity(launchIntent) }
         true
     }.getOrDefault(false)
 
@@ -1025,7 +1532,8 @@ class PrivaAgentOrchestrator(
             val intent = Intent(Intent.ACTION_VIEW, uri).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            context.startActivity(intent)
+            val launcherCtx = PrivaAccessibilityService.instance.value ?: context
+            runCatching { launcherCtx.startActivity(intent) }.onFailure { context.startActivity(intent) }
             ToolExecutionResult(true, toolName, successMsg, System.currentTimeMillis() - start)
         }.getOrElse { err ->
             ToolExecutionResult(false, toolName, "Failed to open $uri: ${err.message}", System.currentTimeMillis() - start)
@@ -1074,11 +1582,24 @@ class PrivaAgentOrchestrator(
     }
 
     companion object {
+        private const val AGENT_TAG = "PrivaAgent"
         private const val MAX_AGENT_ACTIONS = 12
         private val INSTANT_TERMINAL_TOOLS = setOf(
             "launch_app", "scroll", "back", "home",
-            "browser_search", "youtube_search", "open_url", "whatsapp_message"
+            "browser_search", "youtube_search", "open_url", "send_message", "whatsapp_message",
+            "telegram_message", "make_call", "manage_task", "take_screenshot", "save_screen_pdf"
         )
+
+        /**
+         * Self-contained macros: once the model has called one of these, the run is over. The agent
+         * loop must not ask the model for further UI steps (open_app -> tap -> input_text).
+         */
+        internal val SINGLE_SHOT_TOOLS = setOf(
+            "send_message", "whatsapp_message", "telegram_message", "make_call", "manage_task", "take_screenshot", "save_screen_pdf"
+        )
+
+        /** Deterministic tools that need no screen context, so they may skip the UI loop entirely. */
+        internal fun canFastRouteWithLiveScreen(toolName: String): Boolean = toolName in SINGLE_SHOT_TOOLS
 
         private val SCREEN_READING_TOOLS = setOf("read_screen")
 
@@ -1105,12 +1626,15 @@ class PrivaAgentOrchestrator(
         internal fun canAutoExecuteTool(
             autoExecuteSafeTools: Boolean,
             blockedByInjectionGuard: Boolean,
-            registered: ToolEntity?
-        ): Boolean = autoExecuteSafeTools &&
-            !blockedByInjectionGuard &&
+            registered: ToolEntity?,
+            globalAutoApproveAllActions: Boolean = false
+        ): Boolean = !blockedByInjectionGuard &&
             registered != null &&
             registered.enabled &&
-            !registered.requiresConfirmation &&
-            registered.kind == ToolKind.BUILTIN
+            (globalAutoApproveAllActions || (
+                autoExecuteSafeTools &&
+                    !registered.requiresConfirmation &&
+                    registered.kind == ToolKind.BUILTIN
+                ))
     }
 }

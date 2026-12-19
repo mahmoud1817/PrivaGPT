@@ -117,4 +117,41 @@ class ActionIntentClassifierTest {
         assertEquals("launch_app", call?.tool)
         assertEquals("جيميناي", call?.args?.get("packageName"))
     }
+
+    @Test
+    fun `open whatsapp search and send routes directly to single whatsapp_message call`() {
+        val ar = ActionIntentClassifier.tryFastDeterministicRoute("افتح الواتساب وابحث عن أمي وابعت لها: مرحبا")
+        assertEquals("whatsapp_message", ar?.tool)
+        assertEquals("أمي", ar?.args?.get("target"))
+        assertEquals("مرحبا", ar?.args?.get("message"))
+
+        val arNoColon = ActionIntentClassifier.tryFastDeterministicRoute("افتح واتساب وابحث عن أحمد وابعت له وصلت")
+        assertEquals("whatsapp_message", arNoColon?.tool)
+        assertEquals("أحمد", arNoColon?.args?.get("target"))
+        assertEquals("وصلت", arNoColon?.args?.get("message"))
+
+        val en = ActionIntentClassifier.tryFastDeterministicRoute("Open WhatsApp, search for Mom and send her: Hello")
+        assertEquals("whatsapp_message", en?.tool)
+        assertEquals("Mom", en?.args?.get("target"))
+        assertEquals("Hello", en?.args?.get("message"))
+    }
+
+    @Test
+    fun `telegram saved messages and compound browser screenshot or pdf route cleanly`() {
+        val tgAr = ActionIntentClassifier.tryFastDeterministicRoute("افتح التيليجرام وابعت لـ saved messages \"نجحت التجربة\"")
+        assertEquals("telegram_message", tgAr?.tool)
+        assertEquals("saved messages", tgAr?.args?.get("target"))
+        assertEquals("نجحت التجربة", tgAr?.args?.get("message"))
+
+        val shotSearch = ActionIntentClassifier.tryFastDeterministicRoute("ابحث عن الذكاء الاصطناعي في المتصفح وياخد سكرين شوت")
+        assertEquals("browser_search", shotSearch?.tool)
+        assertEquals("screenshot", shotSearch?.args?.get("afterAction"))
+
+        val pdfSearch = ActionIntentClassifier.tryFastDeterministicRoute("ابحث عن الطقس في المتصفح واحفظها pdf")
+        assertEquals("browser_search", pdfSearch?.tool)
+        assertEquals("pdf", pdfSearch?.args?.get("afterAction"))
+
+        assertEquals("take_screenshot", ActionIntentClassifier.tryFastDeterministicRoute("خذ سكرين شوت")?.tool)
+        assertEquals("save_screen_pdf", ActionIntentClassifier.tryFastDeterministicRoute("احفظ الصفحة pdf")?.tool)
+    }
 }

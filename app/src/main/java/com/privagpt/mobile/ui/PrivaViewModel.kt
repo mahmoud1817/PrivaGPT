@@ -155,6 +155,7 @@ class PrivaViewModel(application: Application, savedStateHandle: androidx.lifecy
     fun clearCurrentOriginApiKey(baseUrl: String) = engineController.clearCurrentOriginApiKey(baseUrl)
     fun setRedactionEnabled(enabled: Boolean) = engineController.setRedactionEnabled(enabled)
     fun setAutoExecuteSafeTools(enabled: Boolean) = engineController.setAutoExecuteSafeTools(enabled)
+    fun setGlobalAutoApproveAllActions(enabled: Boolean) = engineController.setGlobalAutoApproveAllActions(enabled)
     fun setStatelessFreshContext(enabled: Boolean) = engineController.setStatelessFreshContext(enabled)
     fun clearLocalContextCache() = engineController.clearLocalContextCache()
     fun setSubtitleLanguage(lang: String) = engineController.setSubtitleLanguage(lang)

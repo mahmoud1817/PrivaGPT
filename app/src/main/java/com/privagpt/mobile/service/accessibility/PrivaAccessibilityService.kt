@@ -644,6 +644,16 @@ class PrivaAccessibilityService : AccessibilityService() {
 
     fun performGlobal(action: Int): Boolean = performGlobalAction(action)
 
+    /**
+     * Live root of the top application window owned by one of [packages], or null when none is
+     * showing (or the device is locked). Used by deterministic macros that target one known app.
+     */
+    fun rootForPackages(packages: Set<String>): AccessibilityNodeInfo? {
+        if (getSystemService(KeyguardManager::class.java)?.isDeviceLocked == true) return null
+        return orderedApplicationWindowRoots().firstOrNull { it.packageName?.toString() in packages }
+            ?: rootInActiveWindow?.takeIf { it.packageName?.toString() in packages }
+    }
+
     fun captureScreenshotFile(targetFile: File, jpegQuality: Int = 82): File? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
         val latch = CountDownLatch(1)

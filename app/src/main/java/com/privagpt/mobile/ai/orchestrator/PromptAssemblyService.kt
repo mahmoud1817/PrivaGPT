@@ -55,14 +55,28 @@ internal object PromptAssemblyService {
             appendLine(PromptInjectionGuard.UNTRUSTED_SCREEN_POLICY)
         }
         if (hasTools) {
-            appendLine(
-                "Reply in plain text for normal questions. " +
-                    "When the user asks to perform an action on the phone, invoke the single best tool " +
-                    "(prefer semantic tools: launch_app, tap_text, scroll, back, home, input_text, read_screen, browser_search, youtube_search, open_url, whatsapp_message; use tap_node coordinates only as last resort). " +
-                    "Only launch apps that actually appear in the installed apps list."
-            )
             if (mode == PreferredAiMode.LOCAL_GGUF) {
-                appendLine("Emit ONE ```json block: {\"tool\":\"<name>\",\"args\":{...}} when calling a tool.")
+                appendLine(
+                    "If the user asks a normal question, reply briefly in plain text. " +
+                        "If the user asks for an Android action (open app, send/schedule WhatsApp or Telegram, make/schedule a phone call, manage tasks, search web/YouTube, tap, type, scroll, screenshot), " +
+                        "do NOT explain — Emit ONE ```json block ONLY: " +
+                        "{\"tool\":\"<name>\",\"args\":{...}} for a single tool, or " +
+                        "{\"plan\":[{\"tool\":\"...\",\"args\":{...}},...]} for multi-step UI tasks. " +
+                        "Use delayMinutes for any delayed/scheduled task (e.g. 'كمان دقيقة' -> delayMinutes:\"1\"). " +
+                        "Use whatsapp_message/telegram_message ONCE for messaging, make_call for calls, manage_task for to-dos, browser_search for web search, launch_app to open apps."
+                )
+            } else {
+                appendLine(
+                    "Reply in plain text for normal questions. " +
+                        "When the user asks to perform an action or multi-step task, plan using high-level functional tools " +
+                        "(send_message, whatsapp_message, telegram_message, make_call, manage_task, browser_search, youtube_search, open_url, take_screenshot, save_screen_pdf, launch_app, tap_text, input_text, scroll, back, home, read_screen; tap_node only as last resort). " +
+                        "PREFER ONE functional call or a compact multi-step plan instead of step-by-step UI clicking. " +
+                        "Pass delayMinutes for any scheduled/delayed action (WhatsApp, Telegram, calls, browser/YouTube search, app open). " +
+                        "For ANY messaging request (WhatsApp, Telegram, Saved Messages, etc.), use send_message(app, target, message, delayMinutes?) or whatsapp_message/telegram_message ONCE — never launch_app + tap_text + input_text. " +
+                        "For multi-step tasks (e.g. search then screenshot/PDF), emit ALL steps in ONE turn as multiple tool calls or ONE JSON plan: " +
+                        "{\"plan\":[{\"tool\":\"browser_search\",\"args\":{\"query\":\"...\"}},{\"tool\":\"take_screenshot\",\"args\":{}}]}. " +
+                        "Only launch apps that actually appear in the installed apps list."
+                )
             }
         }
     }.trim()

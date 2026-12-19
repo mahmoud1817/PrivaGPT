@@ -49,18 +49,36 @@ object DirectChatEngine {
         """^(?:ممكن|لو\s+سمحت|لو\s+تكرمت|من\s+فضلك|يا\s*ريت|ياريت|عايز|عاوز|ابغي|أبغى|ابي|محتاج|please|can\s+you|could\s+you|hey|hi)\s*[,،:]?\s*""",
         RegexOption.IGNORE_CASE
     )
-    private val DELAY_CLAUSE_REGEX = Regex(
-        """\s*بعد\s+(?:(\d+)\s*)?(دقائق|دقايق|دقيقة|د|ساعات|ساعة|ربع\s+ساعة|نص\s+ساعة|نصف\s+ساعة|ساعتين)(?=\s|$|[،,])"""
+    private val DELAY_CLAUSE_AR_REGEX = Regex(
+        """\s*(?:بعد|كمان|في\s+خلال|خلال)\s+(?:(\d+|واحد[ةه]?|اتنين|اثنين|تلات[ةه]?|ثلاث[ةه]?|أربع[ةه]?|اربع[ةه]?|خمس[ةه]?|ست[ةه]?|سبع[ةه]?|تمان[يةه]?|ثمان[يةه]?|تسع[ةه]?|عشر[ةه]?)\s+)?(دقيقتين|دقيقتان|دقائق|دقايق|دقيق[ةه](?:\s+واحد[ةه])?|د|ساعتين|ساعتان|ساعات|ساع[ةه](?:\s+واحد[ةه])?|ربع\s+ساع[ةه]|نص\s+ساع[ةه]|نصف\s+ساع[ةه])(?=\s|$|[،,.!?؟])"""
+    )
+    private val DELAY_CLAUSE_EN_REGEX = Regex(
+        """\s*\b(?:after|in)\s+(?:(\d+|an?|one|two|three|four|five|six|seven|eight|nine|ten|half(?:\s+an?)?)\s+)?(minutes?|mins?|hours?|hrs?)(?=\s|$|[,.!?])""",
+        RegexOption.IGNORE_CASE
+    )
+    private val WRITTEN_DELAY_NUMBERS = mapOf(
+        "واحد" to 1, "واحدة" to 1, "واحده" to 1,
+        "اتنين" to 2, "اثنين" to 2,
+        "تلات" to 3, "تلاتة" to 3, "تلاته" to 3, "ثلاث" to 3, "ثلاثة" to 3, "ثلاثه" to 3,
+        "اربع" to 4, "اربعة" to 4, "اربعه" to 4, "أربع" to 4, "أربعة" to 4, "أربعه" to 4,
+        "خمس" to 5, "خمسة" to 5, "خمسه" to 5,
+        "ست" to 6, "ستة" to 6, "سته" to 6,
+        "سبع" to 7, "سبعة" to 7, "سبعه" to 7,
+        "تمان" to 8, "تمانية" to 8, "ثمان" to 8, "ثمانية" to 8,
+        "تسع" to 9, "تسعة" to 9, "تسعه" to 9,
+        "عشر" to 10, "عشرة" to 10, "عشره" to 10,
+        "a" to 1, "an" to 1, "one" to 1, "two" to 2, "three" to 3, "four" to 4, "five" to 5,
+        "six" to 6, "seven" to 7, "eight" to 8, "nine" to 9, "ten" to 10
     )
     private val WA_EN_CMD_REGEX = Regex(
         """^(?:open\s+whatsapp\s+(?:and\s+)?send\s+(?:a\s+)?message\s+to|send\s+(?:a\s+)?whatsapp\s+(?:message\s+)?to|whatsapp\s+to|message\s+to)\s+(.+?)(?:\s*:\s*|\s+(?:saying|with\s+text|message|tell(?:\s+him|\s+her|\s+them)?)\s+)(.+)$""",
         RegexOption.IGNORE_CASE
     )
     private val WA_AR_CMD_REGEX = Regex(
-        """^(?:افتح\s+(?:ال)?واتس(?:اب)?\s*(?:و)?\s*)?(?:ابعت|ابعتلي|تبعت|تبعتلي|نبعت|ارسل|أرسل|ترسل|ترسلي|نرسل|بعت|راسل|كلم|تكلم)\s+(?:رسالة\s+|رساله\s+)?(?:(?:على|في|عبر)\s+(?:ال)?واتس(?:اب)?\s+)?(?:لـ?\s*|الى\s+|إلى\s+|على\s+)?([^:،\n]+?)\s*(?::|،|\s+(?:و?\s*(?:تقوله|تقولها|تقولهم|اقوله|قوله|قولها|قولهم|انه|إنه|اني|إني|ان|أن|نصها|فيها|مضمونها|محتواها))\s+)\s*(.+)$"""
+        """^(?:افتح\s+(?:ال)?واتس(?:\s*اب)?\s*(?:و)?\s*)?(?:ابعت|ابعتلي|تبعت|تبعتلي|نبعت|ارسل|أرسل|ترسل|ترسلي|نرسل|بعت|راسل|كلم|تكلم)\s+(?:رسالة\s+|رساله\s+)?(?:(?:على|في|عبر)\s+(?:ال)?واتس(?:\s*اب)?\s+)?(?:لـ?\s*|الى\s+|إلى\s+|على\s+)?([^:،\n]+?)\s*(?::|،|\s+(?:و?\s*(?:تقوله|تقولها|تقولهم|اقوله|قوله|قولها|قولهم|انه|إنه|اني|إني|ان|أن|نصها|فيها|مضمونها|محتواها))\s+)\s*(.+)$"""
     )
     private val WA_AR_SIMPLE_SPACE_REGEX = Regex(
-        """^(?:ابعت|ابعتلي|تبعت|تبعتلي|نبعت|ارسل|أرسل|ترسل|ترسلي|نرسل|بعت|راسل)\s+(?:رسالة\s+|رساله\s+)?(?:لـ?\s*|الى\s+|إلى\s+)(\S+)\s+(?:(?:على|في|عبر)\s+(?:ال)?واتس(?:اب)?\s+)?(.+)$"""
+        """^(?:ابعت|ابعتلي|تبعت|تبعتلي|نبعت|ارسل|أرسل|ترسل|ترسلي|نرسل|بعت|راسل)\s+(?:رسالة\s+|رساله\s+)?(?:لـ?\s*|الى\s+|إلى\s+)(\S+)\s+(?:(?:على|في|عبر)\s+(?:ال)?واتس(?:\s*اب)?\s+)?(.+)$"""
     )
     private val TARGET_WA_NOISE_REGEX = Regex("""\s*(?:على|في|عبر)\s+(?:ال)?واتس(?:\s*اب|اب)?\s*""")
     private val ARABIC_DIACRITICS_REGEX = Regex("""[\u064B-\u065F\u0670\u0640]""")
@@ -108,6 +126,45 @@ object DirectChatEngine {
         return digits
     }
 
+    /**
+     * Extracts an optional delay clause in Arabic ("بعد 5 دقائق", "كمان دقيقة", "خلال دقيقتين",
+     * "بعد نص ساعة") or English ("in 1 minute", "after 2 minutes") and returns (delayMinutes, remainingText).
+     */
+    fun extractDelayMinutes(rawText: String): Pair<Int?, String> {
+        var working = toAsciiDigits(rawText).trim().replace(Regex("\\s+"), " ")
+        if (working.isEmpty()) return null to ""
+
+        DELAY_CLAUSE_AR_REGEX.find(working)?.let { m ->
+            val rawNum = m.groupValues[1].trim()
+            val num = rawNum.toIntOrNull() ?: WRITTEN_DELAY_NUMBERS[rawNum]
+            val unit = m.groupValues[2].trim()
+            val delayMin = when {
+                unit.contains("ربع") -> 15
+                unit.contains("نص") -> 30
+                unit.startsWith("ساعتين") || unit.startsWith("ساعتان") -> 120
+                unit.startsWith("دقيقتين") || unit.startsWith("دقيقتان") -> 2
+                unit.startsWith("ساع") -> (num ?: 1) * 60
+                else -> num ?: 1
+            }.coerceIn(1, 24 * 60)
+            working = DELAY_CLAUSE_AR_REGEX.replaceFirst(working, " ").replace(Regex("\\s+"), " ").trim()
+            return delayMin to working
+        }
+
+        DELAY_CLAUSE_EN_REGEX.find(working)?.let { m ->
+            val rawNum = m.groupValues[1].trim().lowercase(Locale.ROOT)
+            val unit = m.groupValues[2].trim().lowercase(Locale.ROOT)
+            val delayMin = when {
+                rawNum.startsWith("half") -> 30
+                unit.startsWith("h") -> ((rawNum.toIntOrNull() ?: WRITTEN_DELAY_NUMBERS[rawNum] ?: 1) * 60)
+                else -> (rawNum.toIntOrNull() ?: WRITTEN_DELAY_NUMBERS[rawNum] ?: 1)
+            }.coerceIn(1, 24 * 60)
+            working = DELAY_CLAUSE_EN_REGEX.replaceFirst(working, " ").replace(Regex("\\s+"), " ").trim()
+            return delayMin to working
+        }
+
+        return null to working
+    }
+
     fun parseNaturalCommand(rawText: String): ParsedWhatsAppCommand? {
         var working = toAsciiDigits(rawText).trim().replace(Regex("\\s+"), " ")
         if (working.isEmpty()) return null
@@ -118,20 +175,8 @@ object DirectChatEngine {
             if (working == prev) return@repeat
         }
 
-        // Extract optional delay expression like "بعد 15 دقيقة" or "بعد ساعتين"
-        var delayMin: Int? = null
-        DELAY_CLAUSE_REGEX.find(working)?.let { m ->
-            val num = m.groupValues[1].toIntOrNull()
-            val unit = m.groupValues[2].trim()
-            delayMin = when {
-                unit.contains("ربع") -> 15
-                unit.contains("نص") -> 30
-                unit.contains("ساعتين") -> 120
-                unit.startsWith("ساع") -> (num ?: 1) * 60
-                else -> num ?: 1
-            }.coerceIn(1, 24 * 60)
-            working = DELAY_CLAUSE_REGEX.replaceFirst(working, " ").replace(Regex("\\s+"), " ").trim()
-        }
+        val (delayMin, withoutDelay) = extractDelayMinutes(working)
+        working = withoutDelay
 
         WA_EN_CMD_REGEX.find(working)?.let { m ->
             val target = m.groupValues[1].trim()

@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.privagpt.mobile.PrivaGptApplication
 import com.privagpt.mobile.R
@@ -31,9 +32,14 @@ class WhatsAppScheduleReceiver : BroadcastReceiver() {
         val forceNow = intent?.action == ACTION_SEND_NOW
         val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
         val isLocked = km?.isKeyguardLocked == true
-        val canAutoExecute = !isLocked && (forceNow || (item.autoSend && PrivaAccessibilityService.instance.value != null))
+        val a11yReady = PrivaAccessibilityService.instance.value != null
+        val canAutoExecute = !isLocked && (forceNow || item.autoSend)
+        Log.i(
+            WhatsAppSendMacro.TAG,
+            "schedule_fired id=${item.id.take(8)} forceNow=$forceNow locked=$isLocked autoSend=${item.autoSend} a11y=$a11yReady canAuto=$canAutoExecute"
+        )
 
-        // Update state immediately (reschedule +24h if repeatDaily)
+        // Reschedule +24h immediately if repeatDaily, otherwise mark DUE until execution finishes.
         val updatedList = if (item.repeatDaily && !forceNow) {
             val nextItem = item.copy(
                 triggerAtEpochMs = item.triggerAtEpochMs + 24L * 60L * 60L * 1000L,
@@ -42,11 +48,7 @@ class WhatsAppScheduleReceiver : BroadcastReceiver() {
             WhatsAppAutomationManager.registerAlarm(context, nextItem)
             DirectChatEngine.upsertScheduled(list, nextItem)
         } else {
-            DirectChatEngine.updateScheduleStatus(
-                list,
-                item.id,
-                if (canAutoExecute) "SENT" else "DUE"
-            )
+            DirectChatEngine.updateScheduleStatus(list, item.id, "DUE")
         }
         WhatsAppAutomationManager.saveScheduled(context, updatedList)
 
@@ -55,16 +57,44 @@ class WhatsAppScheduleReceiver : BroadcastReceiver() {
             val pendingResult = goAsync()
             val scope = app?.container?.appScope
             if (scope != null) {
-                scope.launch(Dispatchers.Main) {
+                scope.launch(Dispatchers.IO) {
                     try {
-                        val (_, msg) = WhatsAppAutomationManager.sendWhatsAppNow(
+                        val outcome = WhatsAppSendMacro.prepare(
                             context = context.applicationContext,
-                            normalizedDigits = item.normalizedDigits,
-                            recipientLabel = item.recipientName,
+                            target = item.normalizedDigits.ifBlank { item.recipientName },
                             message = item.message,
-                            autoClickSend = item.autoSend
+                            autoSendOverride = forceNow || item.autoSend
                         )
-                        postStatusNotification(context, item, msg, includeSendBtn = false)
+                        Log.i(
+                            WhatsAppSendMacro.TAG,
+                            "schedule_result id=${item.id.take(8)} success=${outcome.success} route=${outcome.route}"
+                        )
+                        if (!item.repeatDaily || forceNow) {
+                            val latest = WhatsAppAutomationManager.loadScheduled(context.applicationContext)
+                            val newStatus = when {
+                                outcome.success && outcome.route.endsWith("_autosent") -> "SENT"
+                                outcome.success -> "DUE"
+                                else -> "FAILED"
+                            }
+                            WhatsAppAutomationManager.saveScheduled(
+                                context.applicationContext,
+                                DirectChatEngine.updateScheduleStatus(latest, item.id, newStatus)
+                            )
+                        }
+                        postStatusNotification(
+                            context,
+                            item,
+                            outcome.message,
+                            includeSendBtn = !outcome.route.endsWith("_autosent")
+                        )
+                    } catch (t: Throwable) {
+                        Log.e(WhatsAppSendMacro.TAG, "schedule_error id=${item.id.take(8)}: ${t.message}", t)
+                        postStatusNotification(
+                            context,
+                            item,
+                            "تعذّر تنفيذ الرسالة المجدولة إلى ${item.recipientName}. اضغط «إرسال الآن» للمحاولة مجدداً.",
+                            includeSendBtn = true
+                        )
                     } finally {
                         pendingResult.finish()
                     }

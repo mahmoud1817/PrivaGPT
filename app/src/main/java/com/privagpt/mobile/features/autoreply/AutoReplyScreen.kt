@@ -232,7 +232,8 @@ fun AutoReplyScreen(onBack: () -> Unit) {
             Button(
                 modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (callOverlayRunning) PrivaCrimson else MaterialTheme.colorScheme.secondary
+                    containerColor = if (callOverlayRunning) PrivaCrimson else MaterialTheme.colorScheme.secondary,
+                    contentColor = if (callOverlayRunning) com.privagpt.mobile.ui.theme.onAccentColor(PrivaCrimson) else MaterialTheme.colorScheme.onSecondary
                 ),
                 onClick = { toggleCallOverlay() }
             ) {

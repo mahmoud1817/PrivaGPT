@@ -127,7 +127,7 @@ fun CircleSearchScreen(onBack: () -> Unit) {
         ) {
             Button(
                 modifier = Modifier.fillMaxWidth(),
-                colors = if (running) ButtonDefaults.buttonColors(containerColor = PrivaCrimson) else ButtonDefaults.buttonColors(),
+                colors = if (running) ButtonDefaults.buttonColors(containerColor = PrivaCrimson, contentColor = com.privagpt.mobile.ui.theme.onAccentColor(PrivaCrimson)) else ButtonDefaults.buttonColors(),
                 onClick = {
                     if (running) {
                         CircleToSearchOverlayService.stop(ctx)

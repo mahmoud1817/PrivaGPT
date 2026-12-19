@@ -314,7 +314,8 @@ class AssistantPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener 
                                 return@launch
                             }
                             val fastCall = if (!forceQaOnly) ActionIntentClassifier.tryFastDeterministicRoute(clean) else null
-                            if (isWhatsAppDraft || waParsed != null || fastCall?.tool == "whatsapp_message") {
+                            val allowAutoWa = container.keyStore.globalAutoApproveAllActions || container.keyStore.whatsappAutoApproveSend
+                            if (!allowAutoWa && (isWhatsAppDraft || waParsed != null || fastCall?.tool == "whatsapp_message")) {
                                 answer = "لم أرسل أو أجدول الرسالة. افتح أداة المراسلة وراجع المستلم والنص والوقت قبل التأكيد."
                                 statusBanner = "تحتاج مراجعة"
                                 showMessagingReview = true

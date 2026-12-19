@@ -28,6 +28,30 @@ internal object RequestRoutingEngine {
             lower.contains("مدون") || lower.contains("ملف") || lower.contains("حفظ") || lower.contains("saved")
     }
 
+    private val LOCAL_TOOL_PRIORITY = listOf(
+        "launch_app",
+        "whatsapp_message",
+        "telegram_message",
+        "make_call",
+        "manage_task",
+        "browser_search",
+        "youtube_search",
+        "send_message",
+        "tap_text",
+        "input_text",
+        "open_url",
+        "scroll",
+        "back",
+        "home",
+        "read_screen",
+        "take_screenshot",
+        "save_screen_pdf",
+        "wait",
+        "tap_node",
+        "swipe",
+        "press_key"
+    ).withIndex().associate { it.value to it.index }
+
     fun filterCompactToolsForLocal(
         tools: List<ToolEntity>,
         userPrompt: String,
@@ -39,10 +63,13 @@ internal object RequestRoutingEngine {
         return tools.filter { tool ->
             if (tool.kind != ToolKind.BUILTIN) return@filter true
             when (tool.name) {
-                "launch_app", "whatsapp_message", "browser_search", "youtube_search", "open_url", "tap_text", "input_text", "scroll", "back", "home", "read_screen" -> true
+                "launch_app", "send_message", "whatsapp_message", "telegram_message",
+                "make_call", "manage_task",
+                "browser_search", "youtube_search", "open_url", "take_screenshot",
+                "save_screen_pdf", "tap_text", "input_text", "scroll", "back", "home", "read_screen" -> true
                 "tap_node", "swipe", "press_key", "wait" -> wantsLowLevelUi
                 else -> true
             }
-        }
+        }.sortedBy { LOCAL_TOOL_PRIORITY[it.name] ?: 99 }
     }
 }

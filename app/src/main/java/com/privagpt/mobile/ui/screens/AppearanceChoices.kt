@@ -56,15 +56,24 @@ internal fun LanguageChoices(selectedTag: String, arabicLabels: Boolean, onSelec
 
 @Composable
 internal fun ThemeChoices(selectedId: String, onSelect: (String) -> Unit) {
+    val activeIsLight = LocalThemeSpec.current.isLight
     Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf(SYSTEM_AUTO, EMERALD, DAYLIGHT, AURORA, CYBER, OCEAN).forEach { id ->
             val previewId = if (id == SYSTEM_AUTO) EMERALD else id
-            val palette = remember(previewId) { resolveThemeSpec(previewId).colorScheme }
+            val previewLight = when (id) {
+                DAYLIGHT -> true
+                SYSTEM_AUTO -> activeIsLight
+                else -> activeIsLight
+            }
+            val palette = remember(previewId, previewLight) {
+                resolveThemeSpec(previewId, isLightOverride = previewLight).colorScheme
+            }
             AppearanceChoice(appearanceThemeLabel(id), selectedId == id, "theme-$id", { onSelect(id) }) {
                 Surface(color = palette.background, shape = MaterialTheme.shapes.small,
                     border = BorderStroke(1.dp, palette.outline)) {
                     Row(Modifier.padding(7.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Box(Modifier.size(12.dp).background(palette.primary, CircleShape))
+                        Box(Modifier.size(12.dp).background(palette.secondary, CircleShape))
                         Box(Modifier.size(12.dp).background(palette.tertiary, CircleShape))
                     }
                 }
