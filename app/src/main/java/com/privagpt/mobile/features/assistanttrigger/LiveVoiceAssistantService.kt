@@ -2,6 +2,7 @@ package com.privagpt.mobile.features.assistanttrigger
 
 import com.privagpt.mobile.core.speech.AppSpeech
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -110,29 +111,13 @@ class LiveVoiceAssistantService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action != ACTION_START) {
-            endSession()
-            return START_NOT_STICKY
-        }
-        if (active || stopping) return START_NOT_STICKY
-        if (!Settings.canDrawOverlays(this) || !hasMic(this)) {
-            endSession(text("إذن الميكروفون أو إذن الظهور فوق التطبيقات غير متاح.", "Microphone or overlay permission is unavailable."))
-            return START_NOT_STICKY
-        }
-        val notifications = getSystemService(NotificationManager::class.java)
-        notifications.createNotificationChannel(NotificationChannel(
-            CHANNEL, text("المساعد الصوتي", "Voice assistant"), NotificationManager.IMPORTANCE_LOW
-        ))
-        if (notifications.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE ||
-            !notifications.areNotificationsEnabled()) {
-            endSession(text("فعّل إشعارات المساعد الصوتي ليبقى زر الإيقاف ظاهرًا.", "Enable voice assistant notifications so Stop stays visible."))
-            return START_NOT_STICKY
-        }
-        val stop = PendingIntent.getService(this, NOTIFICATION_ID,
+    private fun buildForegroundNotification(): Notification {
+        val stop = PendingIntent.getService(
+            this, NOTIFICATION_ID,
             Intent(this, LiveVoiceAssistantService::class.java).setAction(ACTION_STOP),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val notification = NotificationCompat.Builder(this, CHANNEL)
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentTitle(text("جلسة المساعد الصوتي نشطة", "Voice assistant session active"))
             .setContentText(text("المساعد متاح خارج التطبيق. اضغط هنا للإيقاف.", "Available outside the app. Tap here to stop."))
@@ -143,6 +128,46 @@ class LiveVoiceAssistantService : Service() {
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, text("إيقاف الميكروفون", "Stop microphone"), stop)
             .build()
+    }
+
+    private fun promoteForegroundBeforeEarlyStop(notification: Notification) {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val type = if (hasMic(this)) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                else ServiceInfo.FOREGROUND_SERVICE_TYPE_MANIFEST
+                startForeground(NOTIFICATION_ID, notification, type)
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        }.recoverCatching {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val notifications = getSystemService(NotificationManager::class.java)
+        notifications.createNotificationChannel(NotificationChannel(
+            CHANNEL, text("المساعد الصوتي", "Voice assistant"), NotificationManager.IMPORTANCE_LOW
+        ))
+        val notification = buildForegroundNotification()
+
+        if (intent?.action != ACTION_START) {
+            if (!active) promoteForegroundBeforeEarlyStop(notification)
+            endSession()
+            return START_NOT_STICKY
+        }
+        if (active || stopping) return START_NOT_STICKY
+        if (!Settings.canDrawOverlays(this) || !hasMic(this)) {
+            promoteForegroundBeforeEarlyStop(notification)
+            endSession(text("إذن الميكروفون أو إذن الظهور فوق التطبيقات غير متاح.", "Microphone or overlay permission is unavailable."))
+            return START_NOT_STICKY
+        }
+        if (notifications.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE ||
+            !notifications.areNotificationsEnabled()) {
+            promoteForegroundBeforeEarlyStop(notification)
+            endSession(text("فعّل إشعارات المساعد الصوتي ليبقى زر الإيقاف ظاهرًا.", "Enable voice assistant notifications so Stop stays visible."))
+            return START_NOT_STICKY
+        }
         val promoted = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
@@ -552,9 +577,50 @@ class LiveVoiceAssistantService : Service() {
         ) == PackageManager.PERMISSION_GRANTED
 
         /** Must be called from the visible Activity in response to user interaction. */
-        fun startFromVisibleActivity(context: Context): Boolean = runCatching {
-            ContextCompat.startForegroundService(context, Intent(context, LiveVoiceAssistantService::class.java).setAction(ACTION_START))
-        }.isSuccess
+        fun startFromVisibleActivity(context: Context): Boolean {
+            if (!Settings.canDrawOverlays(context) || !hasMic(context)) {
+                Toast.makeText(
+                    context,
+                    AppLocale.pick(
+                        "إذن الميكروفون أو إذن الظهور فوق التطبيقات غير متاح.",
+                        "Microphone or overlay permission is unavailable.",
+                        context
+                    ),
+                    Toast.LENGTH_LONG
+                ).show()
+                return false
+            }
+            val notifications = context.getSystemService(NotificationManager::class.java)
+            if (notifications != null) {
+                notifications.createNotificationChannel(
+                    NotificationChannel(
+                        CHANNEL,
+                        AppLocale.pick("المساعد الصوتي", "Voice assistant", context),
+                        NotificationManager.IMPORTANCE_LOW
+                    )
+                )
+                if (notifications.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE ||
+                    !notifications.areNotificationsEnabled()
+                ) {
+                    Toast.makeText(
+                        context,
+                        AppLocale.pick(
+                            "فعّل إشعارات المساعد الصوتي ليبقى زر الإيقاف ظاهرًا.",
+                            "Enable voice assistant notifications so Stop stays visible.",
+                            context
+                        ),
+                        Toast.LENGTH_LONG
+                    ).show()
+                    return false
+                }
+            }
+            return runCatching {
+                ContextCompat.startForegroundService(
+                    context,
+                    Intent(context, LiveVoiceAssistantService::class.java).setAction(ACTION_START)
+                )
+            }.isSuccess
+        }
 
         fun requestStop(context: Context) {
             context.stopService(Intent(context, LiveVoiceAssistantService::class.java))

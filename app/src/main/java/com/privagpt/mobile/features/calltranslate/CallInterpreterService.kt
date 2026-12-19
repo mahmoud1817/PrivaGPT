@@ -539,7 +539,7 @@ class CallInterpreterService : Service() {
         }
 
         fun stop(context: Context) {
-            context.startService(Intent(context, CallInterpreterService::class.java).apply { action = ACTION_STOP })
+            runCatching { context.stopService(Intent(context, CallInterpreterService::class.java)) }
         }
     }
 }

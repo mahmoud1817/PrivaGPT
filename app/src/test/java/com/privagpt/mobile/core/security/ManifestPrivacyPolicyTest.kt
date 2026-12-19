@@ -69,4 +69,17 @@ class ManifestPrivacyPolicyTest {
             }.toSet())
         }
     }
+
+    @Test
+    fun customAssistantActionsAreNamespacedWithApplicationIdPlaceholder() {
+        val manifest = read("AndroidManifest.xml")
+        val actions = manifest.getElementsByTagName("action")
+        val actionNames = (0 until actions.length).map {
+            (actions.item(it) as Element).getAttributeNS(android, "name")
+        }
+        assertTrue(actionNames.contains("\${applicationId}.ACTION_VOICE_ASSISTANT"))
+        assertTrue(actionNames.contains("\${applicationId}.ACTION_GEMINI_SCREEN"))
+        assertFalse(actionNames.contains("com.privagpt.mobile.ACTION_VOICE_ASSISTANT"))
+        assertFalse(actionNames.contains("com.privagpt.mobile.ACTION_GEMINI_SCREEN"))
+    }
 }

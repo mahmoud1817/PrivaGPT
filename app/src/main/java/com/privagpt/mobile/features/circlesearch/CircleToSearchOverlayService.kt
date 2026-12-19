@@ -126,11 +126,70 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.io.File
 
+internal enum class CircleVisionDecision {
+    ALLOW_LOCAL,
+    BLOCK_LOCAL_ONLY,
+    REQUIRE_CLOUD_CONFIRMATION,
+    ALLOW_CLOUD_PINNED
+}
+
+internal data class CircleVisionPlan(
+    val decision: CircleVisionDecision,
+    val effectiveMode: PreferredAiMode,
+    val expectedCloudBaseUrl: String? = null,
+    val expectedCloudModel: String? = null
+)
+
+internal fun evaluateCircleVisionPrivacyGate(
+    useImage: Boolean,
+    activeMode: PreferredAiMode,
+    localOnlyBlocked: Boolean,
+    cloudBaseUrl: String,
+    visionModel: String,
+    userConfirmedCloudVision: Boolean
+): CircleVisionPlan {
+    if (localOnlyBlocked) {
+        return CircleVisionPlan(
+            decision = CircleVisionDecision.BLOCK_LOCAL_ONLY,
+            effectiveMode = activeMode
+        )
+    }
+    if (!useImage) {
+        return CircleVisionPlan(
+            decision = CircleVisionDecision.ALLOW_LOCAL,
+            effectiveMode = activeMode
+        )
+    }
+    if (activeMode == PreferredAiMode.HYBRID_LOCAL_CLOUD || activeMode == PreferredAiMode.CLOUD_OPENAI) {
+        return CircleVisionPlan(
+            decision = if (userConfirmedCloudVision) {
+                CircleVisionDecision.ALLOW_CLOUD_PINNED
+            } else {
+                CircleVisionDecision.REQUIRE_CLOUD_CONFIRMATION
+            },
+            effectiveMode = PreferredAiMode.CLOUD_OPENAI,
+            expectedCloudBaseUrl = cloudBaseUrl,
+            expectedCloudModel = visionModel
+        )
+    }
+    return CircleVisionPlan(
+        decision = CircleVisionDecision.ALLOW_LOCAL,
+        effectiveMode = activeMode
+    )
+}
+
 /**
  * Circle selects from a frozen, current default-display frame. The image on the drawing
  * canvas and the file sent to vision are derived from the same buffer and coordinates.
  */
 class CircleToSearchOverlayService : Service() {
+
+    private data class PendingVisionApproval(
+        val question: String,
+        val cloudHost: String,
+        val cloudBaseUrl: String,
+        val visionModel: String
+    )
 
     private data class DisplayState(val width: Int, val height: Int, val rotation: Int)
     private data class FrozenFrame(val bitmap: Bitmap, val display: DisplayState, val snapshot: ScreenSnapshot?) {
@@ -179,6 +238,7 @@ class CircleToSearchOverlayService : Service() {
     private var resultText by mutableStateOf("")
     private var isWorking by mutableStateOf(false)
     private var googleImageTarget by mutableStateOf<String?>(null)
+    private var pendingVisionApproval by mutableStateOf<PendingVisionApproval?>(null)
     private var statusHint by mutableStateOf("جارٍ التقاط الشاشة…")
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -520,8 +580,17 @@ class CircleToSearchOverlayService : Service() {
         }
     }
 
-    private fun runAiExplainSelection(question: String, useImage: Boolean) {
+    private fun runAiExplainSelection(
+        question: String,
+        useImage: Boolean,
+        confirmedCloudVision: Boolean = false
+    ) {
         val container = (application as PrivaGptApplication).container
+        pendingVisionApproval = null
+        if (PrivacyFirewall.isBlocked()) {
+            statusHint = "الوضع المحلي فقط يمنع إرسال الطلب للسحابة • Local-only mode blocks cloud upload."
+            return
+        }
         val cropFile = if (useImage) croppedCircleFile?.takeIf { it.isFile && it.length() > 0L } else null
         // Accessibility labels can change independently of the pixels. Do not mix them into vision requests.
         val selectionText = if (useImage) "" else summary?.combinedText.orEmpty().trim()
@@ -537,8 +606,37 @@ class CircleToSearchOverlayService : Service() {
             return
         }
         val activeMode = container.keyStore.activeAiMode
-        val mode = if (cropFile != null && activeMode == PreferredAiMode.HYBRID_LOCAL_CLOUD)
-            PreferredAiMode.CLOUD_OPENAI else activeMode
+        val cloudBaseUrl = container.keyStore.apiBaseUrl
+        val resolvedVisionModel = container.keyStore.cloudModelForRole(ModelRole.VISION, cloudBaseUrl)
+            .ifBlank { container.keyStore.apiModel.trim() }
+        val visionPlan = evaluateCircleVisionPrivacyGate(
+            useImage = cropFile != null,
+            activeMode = activeMode,
+            localOnlyBlocked = PrivacyFirewall.isBlocked(),
+            cloudBaseUrl = cloudBaseUrl,
+            visionModel = resolvedVisionModel,
+            userConfirmedCloudVision = confirmedCloudVision
+        )
+        when (visionPlan.decision) {
+            CircleVisionDecision.BLOCK_LOCAL_ONLY -> {
+                statusHint = "الوضع المحلي فقط يمنع إرسال الصورة للسحابة • Local-only mode blocks cloud upload."
+                return
+            }
+            CircleVisionDecision.REQUIRE_CLOUD_CONFIRMATION -> {
+                val host = runCatching { java.net.URI(cloudBaseUrl).host }.getOrNull().orEmpty().ifBlank { cloudBaseUrl }
+                pendingVisionApproval = PendingVisionApproval(
+                    question = question,
+                    cloudHost = host,
+                    cloudBaseUrl = cloudBaseUrl,
+                    visionModel = resolvedVisionModel.ifBlank { "—" }
+                )
+                statusHint = "أكّد إرسال القصاصة إلى $host (${resolvedVisionModel.ifBlank { "—" }})"
+                return
+            }
+            CircleVisionDecision.ALLOW_LOCAL,
+            CircleVisionDecision.ALLOW_CLOUD_PINNED -> Unit
+        }
+        val mode = visionPlan.effectiveMode
 
         activeActionJob?.cancel()
         isWorking = true
@@ -572,7 +670,9 @@ class CircleToSearchOverlayService : Service() {
                         includeTools = false,
                         screenshotFile = cropFile,
                         modeOverride = mode,
-                        modelRole = if (cropFile != null) ModelRole.VISION else null
+                        modelRole = if (cropFile != null) ModelRole.VISION else null,
+                        expectedCloudBaseUrl = visionPlan.expectedCloudBaseUrl,
+                        expectedCloudModel = visionPlan.expectedCloudModel
                     ).collect { ev ->
                         when (ev) {
                             is AiStreamEvent.Token -> {
@@ -1006,6 +1106,40 @@ class CircleToSearchOverlayService : Service() {
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             style = MaterialTheme.typography.labelSmall
                                         )
+                                    }
+                                    pendingVisionApproval?.let { approval ->
+                                        Card(
+                                            colors = CardDefaults.cardColors(
+                                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                            )
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(10.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = "إرسال القصاصة إلى ${approval.cloudHost} (${approval.visionModel})؟",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    Button(
+                                                        enabled = !isWorking,
+                                                        onClick = {
+                                                            runAiExplainSelection(
+                                                                question = approval.question,
+                                                                useImage = true,
+                                                                confirmedCloudVision = true
+                                                            )
+                                                        }
+                                                    ) { Text("تأكيد الإرسال") }
+                                                    TextButton(
+                                                        onClick = { pendingVisionApproval = null }
+                                                    ) { Text("إلغاء") }
+                                                }
+                                            }
+                                        }
                                     }
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         AssistChip(

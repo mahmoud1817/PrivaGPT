@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
 import androidx.core.content.ContextCompat
@@ -77,6 +78,15 @@ object ShortcutDispatcher {
             }
             ShortcutTargetAction.LIVE_SUBTITLES -> {
                 if (!ensureOverlay(context, "Live Subtitles")) return
+                if (Build.VERSION.SDK_INT >= 34 && context !is android.app.Activity) {
+                    val intent = Intent(context, SuperToolActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                        putExtra(SuperToolActivity.EXTRA_DISPATCH_SHORTCUT, ShortcutTargetAction.LIVE_SUBTITLES.name)
+                    }
+                    SuperToolActivity.attachInternalAuth(context, intent)
+                    context.startActivity(intent)
+                    return
+                }
                 val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
                     PackageManager.PERMISSION_GRANTED
                 if (hasMic) {

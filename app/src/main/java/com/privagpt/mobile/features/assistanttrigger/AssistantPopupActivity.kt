@@ -1114,8 +1114,8 @@ class AssistantPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener 
     }
 
     companion object {
-        const val ACTION_VOICE_ASSISTANT = "com.privagpt.mobile.ACTION_VOICE_ASSISTANT"
-        const val ACTION_GEMINI_SCREEN = "com.privagpt.mobile.ACTION_GEMINI_SCREEN"
+        val ACTION_VOICE_ASSISTANT = "${com.privagpt.mobile.BuildConfig.APPLICATION_ID}.ACTION_VOICE_ASSISTANT"
+        val ACTION_GEMINI_SCREEN = "${com.privagpt.mobile.BuildConfig.APPLICATION_ID}.ACTION_GEMINI_SCREEN"
         const val EXTRA_AUTO_START_VOICE = "extra_auto_start_voice"
         const val EXTRA_ATTACH_SCREEN = "extra_attach_screen"
         private const val EXTRA_PRIVATE_SCREEN_ACTION = "private_screen_action"

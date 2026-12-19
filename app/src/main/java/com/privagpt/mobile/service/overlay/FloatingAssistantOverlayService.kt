@@ -49,11 +49,13 @@ import androidx.core.app.NotificationCompat
 import com.privagpt.mobile.MainActivity
 import com.privagpt.mobile.PrivaGptApplication
 import com.privagpt.mobile.R
+import com.privagpt.mobile.core.perception.PrivacyRedactor
 import com.privagpt.mobile.core.perception.ScreenContextBus
 import com.privagpt.mobile.core.safety.AgentExecutionMonitor
 import com.privagpt.mobile.features.magicportal.MagicPortalActivity
 import com.privagpt.mobile.features.assistanttrigger.AssistantPopupActivity
 import com.privagpt.mobile.features.assistanttrigger.AssistantShortcutPolicy
+import com.privagpt.mobile.features.superhub.SuperToolActivity
 import com.privagpt.mobile.features.writing.ProcessTextActivity
 import com.privagpt.mobile.service.accessibility.PrivaAccessibilityService
 import com.privagpt.mobile.ui.theme.PrivaCrimson
@@ -66,6 +68,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 /**
@@ -336,10 +339,15 @@ class FloatingAssistantOverlayService : Service() {
             }
         }
 
-        owner.attachTo(view)
-        wm.addView(view, params)
-        composeView = view
-        lifecycleOwner = owner
+        runCatching {
+            owner.attachTo(view)
+            wm.addView(view, params)
+            composeView = view
+            lifecycleOwner = owner
+        }.onFailure {
+            owner.destroy()
+            stopSelf()
+        }
     }
 
     private fun hideOverlay() {
@@ -374,7 +382,6 @@ class FloatingAssistantOverlayService : Service() {
         overlayScope.launch {
             val container = (application as PrivaGptApplication).container
             val a11y = PrivaAccessibilityService.instance.value
-            val activeFieldText = a11y?.readActiveEditableText(excludeOwnApp = true).orEmpty()
             val screenSnap = a11y?.captureSnapshot(
                 redactSensitive = container.keyStore.redactSensitiveNodes,
                 customBlockedPackages = container.keyStore.customBlockedPackages,
@@ -387,19 +394,32 @@ class FloatingAssistantOverlayService : Service() {
             } else {
                 null
             }
+            if (screenSnap?.blockedApp == true ||
+                PrivacyRedactor.isSensitivePackage(screenSnap?.pkg.orEmpty(), container.keyStore.customBlockedPackages)
+            ) {
+                withContext(Dispatchers.Main) {
+                    android.widget.Toast.makeText(
+                        this@FloatingAssistantOverlayService,
+                        "هذا التطبيق محمي بواسطة حارس الخصوصية",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
+                return@launch
+            }
+            val activeFieldText = a11y?.readActiveEditableText(excludeOwnApp = true).orEmpty()
             if (screenSnap != null) ScreenContextBus.publish(screenSnap)
 
-            startActivity(
-                Intent(this@FloatingAssistantOverlayService, ProcessTextActivity::class.java).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                    putExtra(ProcessTextActivity.EXTRA_UNIVERSAL_WRITING, true)
-                    putExtra(Intent.EXTRA_PROCESS_TEXT, activeFieldText)
-                    putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, false)
-                    if (screenSnap != null) {
-                        putExtra(ProcessTextActivity.EXTRA_SCREEN_SNAPSHOT_JSON, screenSnap.toCompactJson())
-                    }
+            val launchIntent = Intent(this@FloatingAssistantOverlayService, ProcessTextActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                putExtra(ProcessTextActivity.EXTRA_UNIVERSAL_WRITING, true)
+                putExtra(Intent.EXTRA_PROCESS_TEXT, activeFieldText)
+                putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, false)
+                if (screenSnap != null) {
+                    putExtra(ProcessTextActivity.EXTRA_SCREEN_SNAPSHOT_JSON, screenSnap.toCompactJson())
                 }
-            )
+            }
+            SuperToolActivity.attachInternalAuth(this@FloatingAssistantOverlayService, launchIntent)
+            startActivity(launchIntent)
         }
     }
 
@@ -504,9 +524,7 @@ class FloatingAssistantOverlayService : Service() {
         }
 
         fun stop(context: Context) {
-            context.startService(
-                Intent(context, FloatingAssistantOverlayService::class.java).apply { action = ACTION_STOP }
-            )
+            runCatching { context.stopService(Intent(context, FloatingAssistantOverlayService::class.java)) }
         }
     }
 }

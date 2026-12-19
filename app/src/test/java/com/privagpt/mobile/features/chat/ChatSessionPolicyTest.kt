@@ -47,6 +47,25 @@ class ChatSessionPolicyTest {
         assertFalse(3L in state)
     }
 
+    @Test fun draftStorageEnforces2000CharPerSessionAnd16000TotalBinderBudget() {
+        assertEquals(2_000, MAX_CHAT_DRAFT_LENGTH)
+        assertEquals(16_000, MAX_TOTAL_DRAFT_CHARS)
+        var state: Map<Long, String> = emptyMap()
+        val hugeDraft = "x".repeat(8_000)
+        for (session in 1L..12L) {
+            state = boundedChatDrafts(state, session, hugeDraft)
+            assertTrue("Session $session draft must be capped at $MAX_CHAT_DRAFT_LENGTH",
+                (state[session]?.length ?: 0) <= MAX_CHAT_DRAFT_LENGTH)
+            assertTrue("Total draft chars must never exceed $MAX_TOTAL_DRAFT_CHARS",
+                state.values.sumOf { it.length } <= MAX_TOTAL_DRAFT_CHARS)
+        }
+        assertEquals(16_000, state.values.sumOf { it.length })
+        assertEquals(8, state.size)
+        assertFalse("Oldest non-active session 1 should be evicted", 1L in state)
+        assertFalse("Oldest non-active session 4 should be evicted", 4L in state)
+        assertTrue("Most recent session 12 must be retained", 12L in state)
+    }
+
     @Test fun webRetryRequiresConfirmationForExactPair() {
         assertEquals(ChatRetryGate.CONFIRM_WEB, gate())
         assertEquals(ChatRetryGate.ALLOW, gate(confirmed = true))

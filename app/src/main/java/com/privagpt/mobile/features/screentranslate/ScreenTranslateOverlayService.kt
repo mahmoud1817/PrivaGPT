@@ -379,6 +379,7 @@ class ScreenTranslateOverlayService : Service() {
                         }
                     } finally {
                         file.delete()
+                        withContext(Dispatchers.Main) { cleanupProjection() }
                     }
                     return@launch
                 }
@@ -1060,11 +1061,7 @@ class ScreenTranslateOverlayService : Service() {
         }
 
         fun stop(context: Context) {
-            context.startService(
-                Intent(context, ScreenTranslateOverlayService::class.java).apply {
-                    action = ACTION_STOP
-                }
-            )
+            runCatching { context.stopService(Intent(context, ScreenTranslateOverlayService::class.java)) }
         }
     }
 }

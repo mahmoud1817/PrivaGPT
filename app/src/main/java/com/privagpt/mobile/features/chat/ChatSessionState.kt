@@ -6,8 +6,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 internal const val NEW_CHAT_DRAFT = 0L
-internal const val MAX_CHAT_DRAFT_LENGTH = 8_000
+internal const val MAX_CHAT_DRAFT_LENGTH = 2_000
 internal const val MAX_CHAT_DRAFT_COUNT = 12
+internal const val MAX_TOTAL_DRAFT_CHARS = 16_000
 
 internal fun boundedChatDrafts(current: Map<Long, String>, sessionId: Long?, text: String): Map<Long, String> {
     val key = sessionId ?: NEW_CHAT_DRAFT
@@ -20,6 +21,11 @@ internal fun boundedChatDrafts(current: Map<Long, String>, sessionId: Long?, tex
         drafts[key] = text.take(safeEnd)
     }
     while (drafts.size > MAX_CHAT_DRAFT_COUNT) drafts.remove(drafts.keys.first())
+    var totalChars = drafts.values.sumOf { it.length }
+    while (totalChars > MAX_TOTAL_DRAFT_CHARS && drafts.size > 1) {
+        val oldestKey = drafts.keys.firstOrNull { it != key } ?: break
+        totalChars -= drafts.remove(oldestKey)?.length ?: 0
+    }
     return drafts
 }
 

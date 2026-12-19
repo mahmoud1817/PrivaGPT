@@ -164,7 +164,7 @@ class ScreenPortalActivity : ComponentActivity() {
                                         statusLabel = null
                                         aiOutput = com.privagpt.mobile.features.chat.ChatErrorFormatter.formatProviderError(
                                             rawError = ev.message,
-                                            mode = container.keyStore.activeAiMode,
+                                            mode = PreferredAiMode.LOCAL_GGUF,
                                             baseUrl = container.keyStore.apiBaseUrl,
                                             model = container.keyStore.apiModel
                                         )
@@ -178,7 +178,7 @@ class ScreenPortalActivity : ComponentActivity() {
                             if (portalRunSeq == myRunId) {
                                 aiOutput = com.privagpt.mobile.features.chat.ChatErrorFormatter.formatProviderError(
                                     rawError = t.message ?: t.javaClass.simpleName,
-                                    mode = container.keyStore.activeAiMode,
+                                    mode = PreferredAiMode.LOCAL_GGUF,
                                     baseUrl = container.keyStore.apiBaseUrl,
                                     model = container.keyStore.apiModel
                                 )
@@ -187,6 +187,7 @@ class ScreenPortalActivity : ComponentActivity() {
                             if (portalRunSeq == myRunId) {
                                 isLoading = false
                                 statusLabel = null
+                                com.privagpt.mobile.core.safety.AgentExecutionMonitor.finishRun()
                             }
                         }
                     }
@@ -450,6 +451,8 @@ class ScreenPortalActivity : ComponentActivity() {
 
     override fun onDestroy() {
         activeJob?.cancel()
+        activeJob = null
+        com.privagpt.mobile.core.safety.AgentExecutionMonitor.finishRun()
         super.onDestroy()
     }
 

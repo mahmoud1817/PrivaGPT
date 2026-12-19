@@ -132,8 +132,8 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
         jniLibs {
-            // The Preview requires verifiable 16 KiB ZIP alignment for mapped .so files.
-            useLegacyPackaging = !standaloneTest
+            // Store native .so libraries uncompressed at 16 KiB-aligned ZIP/ELF boundaries for all builds.
+            useLegacyPackaging = false
         }
     }
 }

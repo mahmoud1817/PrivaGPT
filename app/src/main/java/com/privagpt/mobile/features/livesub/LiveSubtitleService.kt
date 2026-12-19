@@ -76,6 +76,8 @@ import androidx.core.content.FileProvider
 import com.privagpt.mobile.MainActivity
 import com.privagpt.mobile.PrivaGptApplication
 import com.privagpt.mobile.R
+import com.privagpt.mobile.core.overlay.OverlayPositionClamping
+import com.privagpt.mobile.core.privacy.PrivacyFirewall
 import com.privagpt.mobile.service.overlay.OverlayComposeLifecycleOwner
 import com.privagpt.mobile.ui.theme.PrivaGptTheme
 import com.privagpt.mobile.ui.theme.PrivaIcons
@@ -107,6 +109,8 @@ import kotlin.math.roundToInt
 class LiveSubtitleService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var lastAudioLevelUpdateMs = 0L
     private var captureJob: Job? = null
     private var workerJob: Job? = null
     private var translationJob: Job? = null
@@ -536,7 +540,12 @@ class LiveSubtitleService : Service() {
                     }
 
                     val rms = WavAudioUtil.computeRms(readBuf, read)
-                    audioLevel = (rms / 0.12).coerceIn(0.0, 1.0).toFloat()
+                    val level = (rms / 0.12).coerceIn(0.0, 1.0).toFloat()
+                    val nowMs = SystemClock.elapsedRealtime()
+                    if (nowMs - lastAudioLevelUpdateMs >= 80L) {
+                        lastAudioLevelUpdateMs = nowMs
+                        mainHandler.post { audioLevel = level }
+                    }
                     val segment = chunker.appendTimedFrame(readBuf, read, rms)
                     if (segment != null) {
                         val queuedNs = SystemClock.elapsedRealtimeNanos()
@@ -595,22 +604,34 @@ class LiveSubtitleService : Service() {
     }
 
     private fun exportTranscript() {
-        val dir = File(filesDir, "transcripts").apply { mkdirs() }
-        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-        val outFile = File(dir, "privagpt_subtitles_$stamp.srt")
+        if (PrivacyFirewall.deny("live_subtitle_export")) {
+            updateStatus("الوضع المحلي فقط يمنع المشاركة الخارجية")
+            return
+        }
         val content = synchronized(transcriptLog) {
             LiveSubtitleEngine.formatSrt(transcriptLog)
         }
-        outFile.writeText(content)
-        val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", outFile)
-        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        serviceScope.launch(Dispatchers.IO) {
+            val dir = File(filesDir, "transcripts").apply { mkdirs() }
+            val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+            val outFile = File(dir, "privagpt_subtitles_$stamp.srt")
+            outFile.writeText(content)
+            val uri = FileProvider.getUriForFile(this@LiveSubtitleService, "${packageName}.fileprovider", outFile)
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            withContext(Dispatchers.Main) {
+                runCatching {
+                    startActivity(Intent.createChooser(shareIntent, "Export Subtitles (.srt)").apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    })
+                }.onFailure {
+                    updateStatus("تعذّر فتح نافذة المشاركة")
+                }
+            }
         }
-        startActivity(Intent.createChooser(shareIntent, "Export Subtitles (.srt)").apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        })
     }
 
     private fun attachSubtitlePill() {
@@ -643,8 +664,19 @@ class LiveSubtitleService : Service() {
                             .pointerInput(Unit) {
                                 detectDragGestures { change, dragAmount ->
                                     change.consume()
-                                    params.x += dragAmount.x.roundToInt()
-                                    params.y -= dragAmount.y.roundToInt()
+                                    val dm = resources.displayMetrics
+                                    params.x = OverlayPositionClamping.axis(
+                                        params.x + dragAmount.x.roundToInt(),
+                                        dm.widthPixels,
+                                        this@apply.width,
+                                        OverlayPositionClamping.Alignment.CENTER
+                                    )
+                                    params.y = OverlayPositionClamping.axis(
+                                        params.y - dragAmount.y.roundToInt(),
+                                        dm.heightPixels,
+                                        this@apply.height,
+                                        OverlayPositionClamping.Alignment.EDGE
+                                    )
                                     runCatching { wm.updateViewLayout(this@apply, params) }
                                 }
                             }
@@ -800,10 +832,15 @@ class LiveSubtitleService : Service() {
             }
         }
 
-        owner.attachTo(view)
-        wm.addView(view, params)
-        overlayView = view
-        lifecycleOwner = owner
+        runCatching {
+            owner.attachTo(view)
+            wm.addView(view, params)
+            overlayView = view
+            lifecycleOwner = owner
+        }.onFailure {
+            owner.destroy()
+            stopSelf()
+        }
     }
 
     override fun onDestroy() {
@@ -816,6 +853,9 @@ class LiveSubtitleService : Service() {
         lifecycleOwner?.destroy()
         lifecycleOwner = null
         serviceScope.cancel()
+        (application as? PrivaGptApplication)?.container?.let { c ->
+            c.appScope.launch { c.speechToTextEngine.release() }
+        }
         super.onDestroy()
     }
 
@@ -902,7 +942,7 @@ class LiveSubtitleService : Service() {
         }
 
         fun stop(context: Context) {
-            context.startService(Intent(context, LiveSubtitleService::class.java).apply { action = ACTION_STOP })
+            runCatching { context.stopService(Intent(context, LiveSubtitleService::class.java)) }
         }
     }
 }
