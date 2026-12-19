@@ -38,38 +38,23 @@ enum class SuperToolId(
     VOICE_MEMO("voice_memo", "🎙️", "مسجل المحاضرات والملخص الصوتي", "Voice Memo & Summary", SuperToolCategory.MEDIA_AUDIO),
     PDF_TOOLKIT("pdf_toolkit", "📑", "محول وقارئ ملفات PDF", "Native PDF Toolkit", SuperToolCategory.FILES_DOCS),
     SCAM_SHIELD("scam_shield", "🛡️", "كاشف الاحتيال والروابط الخبيثة", "Scam & Link Shield", SuperToolCategory.SECURITY_DEV),
-    EXPENSE_TRACKER("expense_tracker", "💳", "متتبع المصاريف وتقسيم الفواتير", "Expense & Split Bill", SuperToolCategory.FINANCE_TIME),
-    SMART_CONVERTER("smart_converter", "💱", "المحول الذكي والعملات والضرائب", "Instant Smart Converter", SuperToolCategory.FINANCE_TIME),
-    STUDY_FLASHCARDS("study_flashcards", "🎓", "البطاقات والاختبارات من ملفاتي", "AI Flashcards & Quiz", SuperToolCategory.STUDY_TASKS),
     APP_INSPECTOR("app_inspector", "🔍", "فاحص صلاحيات التطبيقات", "App Privacy Inspector", SuperToolCategory.SECURITY_DEV),
     NETWORK_DIAG("network_diag", "🌐", "فحص السرعة والـ Ping والـ DNS", "Network & AI Ping Diag", SuperToolCategory.SECURITY_DEV),
-    FOCUS_POMODORO("focus_pomodoro", "🎧", "مؤقت التركيز وأصوات المذاكرة", "Focus Timer & Sounds", SuperToolCategory.STUDY_TASKS),
     DIRECT_CHAT("direct_chat", "💬", "مراسلة واتساب/تيليجرام بدون حفظ", "Direct WhatsApp & TG", SuperToolCategory.SCREEN_CALLS),
     AUDIO_READER("audio_reader", "📖", "قارئ المقالات والكتب الصوتي", "Bilingual Audio Reader", SuperToolCategory.MEDIA_AUDIO),
     DEV_SWISS_KNIFE("dev_swiss_knife", "💻", "أدوات المطورين (JSON/JWT/Hash)", "Developer Swiss-Knife", SuperToolCategory.SECURITY_DEV),
     ENCRYPTED_VAULT("encrypted_vault", "🔐", "الخزنة السرية المشفرة بالعتاد", "Hardware Encrypted Vault", SuperToolCategory.SECURITY_DEV),
 
-    // New 20 Essential Practical Features (#21..#40)
+    // Additional Utility Tools
     TASKS_PLANNER("tasks_planner", "📋", "مدير المهام ومصفوفة الأولويات", "Smart Tasks & Eisenhower Matrix", SuperToolCategory.STUDY_TASKS),
-    HABIT_TRACKER("habit_tracker", "🔥", "متتبع العادات والسلسلة اليومية", "Habit & Daily Streak Tracker", SuperToolCategory.STUDY_TASKS),
-    SCIENTIFIC_SOLVER("scientific_solver", "🧮", "الآلة العلمية وحلّال المعادلات", "Scientific & Equation Solver", SuperToolCategory.STUDY_TASKS),
-    GPA_CALCULATOR("gpa_calculator", "🎯", "حاسبة المعدل التراكمي والدرجات", "GPA & Target Grade Calc", SuperToolCategory.STUDY_TASKS),
-    LOAN_ZAKAT_CALC("loan_zakat_calc", "🏦", "حاسبة الأقساط والادخار والزكاة", "Loan, Savings & Zakat Calc", SuperToolCategory.FINANCE_TIME),
-    PRAYER_HIJRI("prayer_hijri", "🕌", "مواقيت الصلاة والقبلة والهجري", "Offline Prayer, Qibla & Hijri", SuperToolCategory.FINANCE_TIME),
-    WORLD_CLOCK("world_clock", "🕰️", "الساعة العالمية ومخطط الاجتماعات", "World Clock & Meeting Planner", SuperToolCategory.FINANCE_TIME),
     IMAGE_COMPRESSOR("image_compressor", "🗜️", "ضاغط ومصغّر حجم الصور بالـ KB", "Target-KB Image Compressor", SuperToolCategory.MEDIA_AUDIO),
-    COLOR_STUDIO("color_studio", "🎨", "مستخرج الألوان وفاحص التباين WCAG", "Color Palette & Contrast Lab", SuperToolCategory.MEDIA_AUDIO),
     DOC_DIFF_CLEANER("doc_diff_cleaner", "🔀", "مقارن النصوص ومنظف المستندات", "Text Diff & Smart Formatter", SuperToolCategory.FILES_DOCS),
     MARKDOWN_STUDIO("markdown_studio", "✍️", "استوديو Markdown وتصدير HTML/PDF", "Markdown Preview & Exporter", SuperToolCategory.FILES_DOCS),
     ZIP_ARCHIVER("zip_archiver", "📦", "ضغط وفحص ملفات ZIP بأمان", "Native ZIP Archiver & Viewer", SuperToolCategory.FILES_DOCS),
-    BATTERY_LAB("battery_lab", "🔋", "مختبر البطارية وقدرة الشحن بالواط", "Live Battery Wattage & Health", SuperToolCategory.SECURITY_DEV),
-    SENSOR_TOOLBOX("sensor_toolbox", "🧭", "البوصلة وميزان الماء والحساسات", "Compass, Level & Sensor Lab", SuperToolCategory.SECURITY_DEV),
-    SOUND_DECIBEL_METER("sound_decibel_meter", "📊", "مقياس الضوضاء dB ومولّد الترددات", "Decibel Meter & Tone/Water Eject", SuperToolCategory.MEDIA_AUDIO),
     API_HTTP_TESTER("api_http_tester", "🚀", "مختبر طلبات الـ API ومحوّل cURL", "REST HTTP Client & cURL Lab", SuperToolCategory.SECURITY_DEV),
     PASSWORD_AUDITOR("password_auditor", "🔑", "فاحص قوة كلمات السر والعبارات", "Entropy Password & Passphrase Lab", SuperToolCategory.SECURITY_DEV),
     CLIPBOARD_SANITIZER("clipboard_sanitizer", "🧹", "منظف روابط التتبع وإخفاء البيانات", "URL Tracker & PII Sanitizer", SuperToolCategory.SECURITY_DEV),
-    TEXT_CYPHER_CODEC("text_cypher_codec", "🕵️", "تشفير الرسائل السري AES-256 ومورس", "AES-GCM Text Lock & Codec", SuperToolCategory.SECURITY_DEV),
-    SPEED_READER_RSVP("speed_reader_rsvp", "⚡", "القارئ البصري السريع (RSVP)", "RSVP Speed Reader (800 WPM)", SuperToolCategory.STUDY_TASKS);
+    TEXT_CYPHER_CODEC("text_cypher_codec", "🕵️", "تشفير الرسائل السري AES-256 ومورس", "AES-GCM Text Lock & Codec", SuperToolCategory.SECURITY_DEV);
 
     companion object {
         fun fromId(raw: String?): SuperToolId? =

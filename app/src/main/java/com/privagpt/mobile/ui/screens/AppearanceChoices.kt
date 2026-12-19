@@ -31,13 +31,14 @@ import com.privagpt.mobile.R
 import com.privagpt.mobile.ui.theme.*
 
 @Composable
-internal fun appearanceThemeLabel(id: String): String = stringResource(when (id) {
-    AURORA -> R.string.aurora
-    DAYLIGHT -> R.string.daylight
-    CYBER -> R.string.cyber
-    OCEAN -> R.string.ocean
-    else -> R.string.emerald
-})
+internal fun appearanceThemeLabel(id: String): String = when (id) {
+    SYSTEM_AUTO -> tr("تلقائي (حسب النظام)", "Auto (System)")
+    AURORA -> stringResource(R.string.aurora)
+    DAYLIGHT -> stringResource(R.string.daylight)
+    CYBER -> stringResource(R.string.cyber)
+    OCEAN -> stringResource(R.string.ocean)
+    else -> stringResource(R.string.emerald)
+}
 
 @Composable
 internal fun LanguageChoices(selectedTag: String, arabicLabels: Boolean, onSelect: (String) -> Unit) {
@@ -56,8 +57,9 @@ internal fun LanguageChoices(selectedTag: String, arabicLabels: Boolean, onSelec
 @Composable
 internal fun ThemeChoices(selectedId: String, onSelect: (String) -> Unit) {
     Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(EMERALD, AURORA, DAYLIGHT, CYBER, OCEAN).forEach { id ->
-            val palette = remember(id) { resolveThemeSpec(id).colorScheme }
+        listOf(SYSTEM_AUTO, EMERALD, DAYLIGHT, AURORA, CYBER, OCEAN).forEach { id ->
+            val previewId = if (id == SYSTEM_AUTO) EMERALD else id
+            val palette = remember(previewId) { resolveThemeSpec(previewId).colorScheme }
             AppearanceChoice(appearanceThemeLabel(id), selectedId == id, "theme-$id", { onSelect(id) }) {
                 Surface(color = palette.background, shape = MaterialTheme.shapes.small,
                     border = BorderStroke(1.dp, palette.outline)) {

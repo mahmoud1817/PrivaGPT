@@ -41,6 +41,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
 
+internal const val SYSTEM_AUTO = "system"
 internal const val AURORA = "aurora"
 internal const val EMERALD = "emerald"
 internal const val DAYLIGHT = "daylight"

@@ -31,4 +31,49 @@ class SmartPortalEntryTest {
         assertEquals("كلمة ", SmartPortalEntry.limit("كلمة "))
         assertTrue(MagicPortalEngine.analyze("verification code: 928731").isSensitive)
     }
+
+    @Test fun floatingTooltipAllowsDeferredBrowserSelectionAndBlocksSensitivePackages() {
+        assertTrue(
+            FloatingSmartPortalRail.hasNonEmptySelectionRange(
+                fromIndex = 5, toIndex = 20, nodeSelectionStart = -1, nodeSelectionEnd = -1
+            )
+        )
+        assertTrue(
+            FloatingSmartPortalRail.hasNonEmptySelectionRange(
+                fromIndex = -1, toIndex = -1, nodeSelectionStart = 2, nodeSelectionEnd = 10
+            )
+        )
+        assertTrue(
+            FloatingSmartPortalRail.isSafeClipboardPayload(
+                foregroundPkg = "com.android.chrome",
+                ownPackage = "com.privagpt.mobile",
+                customBlockedPackages = emptySet(),
+                isClipboardFlaggedSensitive = false,
+                isFocusedNodeSensitive = false,
+                clipText = null
+            )
+        )
+        assertEquals(
+            false,
+            FloatingSmartPortalRail.isSafeClipboardPayload(
+                foregroundPkg = null,
+                ownPackage = "com.privagpt.mobile",
+                customBlockedPackages = emptySet(),
+                isClipboardFlaggedSensitive = false,
+                isFocusedNodeSensitive = false,
+                clipText = null
+            )
+        )
+        assertEquals(
+            false,
+            FloatingSmartPortalRail.isSafeClipboardPayload(
+                foregroundPkg = "com.android.chrome",
+                ownPackage = "com.privagpt.mobile",
+                customBlockedPackages = emptySet(),
+                isClipboardFlaggedSensitive = true,
+                isFocusedNodeSensitive = false,
+                clipText = null
+            )
+        )
+    }
 }

@@ -106,6 +106,8 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -169,6 +171,12 @@ fun ChatScreen(
     onOpenFiles: () -> Unit
 ) {
     val ctx = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    fun hideKeyboardForVoice() {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+    }
     val isAr = isArabicUi()
     val cyan = themeCyan()
     val amber = themeAmber()
@@ -216,12 +224,14 @@ fun ChatScreen(
             selectedImage = uri
         }
     }
-    var attachWeb by remember(activeSessionId) { mutableStateOf(false) }
     val localOnly by PrivacyFirewall.enabled.collectAsState()
+    var attachWeb by remember(activeSessionId, config.chatDefaultWebSearch) {
+        mutableStateOf(config.chatDefaultWebSearch && !localOnly)
+    }
     val hardwareProfile by vm.hardwareProfile.collectAsState()
     var oversizedLoadPath by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(localOnly) { if (localOnly) attachWeb = false }
-    var autoSendVoice by rememberSaveable { mutableStateOf(true) }
+    val autoSendVoice = config.chatAutoSendVoice
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val drawerScope = rememberCoroutineScope()
     var showModelSheet by remember { mutableStateOf(false) }
@@ -363,6 +373,7 @@ fun ChatScreen(
                     .filter(String::isNotBlank).joinToString(" "))
             }
         } else {
+            hideKeyboardForVoice()
             voiceDraftOwner = activeSessionId ?: 0L
             reviewVoiceOnly = true
             currentVoice.onStartMic(null)
@@ -390,7 +401,7 @@ fun ChatScreen(
         earlyFinalSpeech = ""
         selectedImage = null
         imageApprovalPrompt = null
-        attachWeb = false
+        attachWeb = config.chatDefaultWebSearch && !localOnly
     }
 
     LaunchedEffect(pendingAutoSendOnFinal) {
@@ -401,6 +412,12 @@ fun ChatScreen(
             if (recover.isNotBlank()) {
                 updateDraft(listOf(inputDraft.trim(), recover.trim()).filter { it.isNotBlank() }.joinToString(" "))
             }
+        }
+    }
+
+    LaunchedEffect(voiceSession.isListening, micPressInProgress, pendingAutoSendOnFinal) {
+        if (voiceSession.isListening || micPressInProgress || pendingAutoSendOnFinal) {
+            hideKeyboardForVoice()
         }
     }
 
@@ -670,22 +687,24 @@ fun ChatScreen(
                         }
                     }
 
-                    TextButton(
-                        onClick = { vm.setConversationContext(!useConversationContext) },
-                        enabled = selectedImage == null,
-                        modifier = Modifier.align(Alignment.CenterHorizontally),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            when {
-                                selectedImage != null -> tr("الصورة بدون سياق سابق", "Image without prior messages")
-                                useConversationContext && config.activeMode != PreferredAiMode.LOCAL_GGUF ->
-                                    tr("السياق السابق: المحادثة السحابية فقط", "History: prior cloud chat only")
-                                useConversationContext -> tr("سياق المحادثة: مفعّل", "Conversation context: on")
-                                else -> tr("سياق المحادثة: متوقف", "Conversation context: off")
-                            },
-                            style = MaterialTheme.typography.labelSmall
-                        )
+                    if (config.chatShowModelStatusBar) {
+                        TextButton(
+                            onClick = { vm.setConversationContext(!useConversationContext) },
+                            enabled = selectedImage == null,
+                            modifier = Modifier.align(Alignment.CenterHorizontally),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                when {
+                                    selectedImage != null -> tr("الصورة بدون سياق سابق", "Image without prior messages")
+                                    useConversationContext && config.activeMode != PreferredAiMode.LOCAL_GGUF ->
+                                        tr("السياق السابق: المحادثة السحابية فقط", "History: prior cloud chat only")
+                                    useConversationContext -> tr("سياق المحادثة: مفعّل", "Conversation context: on")
+                                    else -> tr("سياق المحادثة: متوقف", "Conversation context: off")
+                                },
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
                     }
                     if (isStreaming || runtime.isLoading) {
                         LinearProgressIndicator(
@@ -947,7 +966,7 @@ fun ChatScreen(
                             }
                         }
                     }
-                    if (!chatStatus.isNullOrBlank()) {
+                    if (config.chatShowModelStatusBar && !chatStatus.isNullOrBlank()) {
                         Text(
                             text = chatStatus.orEmpty(),
                             modifier = Modifier.fillMaxWidth(),
@@ -1070,7 +1089,7 @@ fun ChatScreen(
                                         )
                                         FilterChip(
                                             selected = autoSendVoice,
-                                            onClick = { autoSendVoice = !autoSendVoice },
+                                            onClick = { vm.setChatAutoSendVoice(!autoSendVoice) },
                                             label = {
                                                 Text(
                                                     tr("إرسال تلقائي", "Auto-send"),
@@ -1159,6 +1178,7 @@ fun ChatScreen(
                                         micPressInProgress = true
                                         earlyFinalSpeech = ""
                                         if (!wasListening) {
+                                            hideKeyboardForVoice()
                                             isHoldRecording = true
                                             pendingAutoSendOnFinal = false
                                             voiceDraftOwner = gestureSession ?: 0L
@@ -1249,6 +1269,7 @@ fun ChatScreen(
                         OutlinedTextField(
                             value = inputDraft,
                             onValueChange = { updateDraft(it) },
+                            readOnly = voiceSession.isListening || micPressInProgress,
                             textStyle = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Content),
                             placeholder = { Text(stringResource(R.string.chat_hint)) },
                             maxLines = 5,

@@ -68,6 +68,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -127,9 +128,17 @@ class ProcessTextActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var activeJob: Job? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    private val windowFocusTick = MutableStateFlow(0)
 
     override fun onInit(status: Int) {
         ttsReady = status == TextToSpeech.SUCCESS
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            windowFocusTick.value = windowFocusTick.value + 1
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -159,9 +168,11 @@ class ProcessTextActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 val scope = rememberCoroutineScope()
                 val shizukuState by container.shizukuExecutor.state.collectAsState()
                 val accConnected by PrivaAccessibilityService.isConnected.collectAsState()
+                val focusTick by windowFocusTick.collectAsState()
 
                 var editableSource by remember { mutableStateOf(initialText) }
                 var autoActionTriggered by remember { mutableStateOf(false) }
+                var clipboardReadDone by remember { mutableStateOf(false) }
                 var resultText by remember { mutableStateOf("") }
                 var selectedLabel by remember { mutableStateOf<String?>(null) }
                 var customInstruction by remember { mutableStateOf("") }
@@ -169,15 +180,13 @@ class ProcessTextActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 var errorMessage by remember { mutableStateOf<String?>(null) }
                 var transformSeq by remember { mutableLongStateOf(0L) }
 
-                LaunchedEffect(isUniversal) {
-                    if (isUniversal && editableSource.isBlank()) {
-                        delay(100)
-                        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        val primaryClip = cm.primaryClip
+                LaunchedEffect(isUniversal, focusTick) {
+                    if (isUniversal && editableSource.isBlank() && focusTick > 0 && !clipboardReadDone) {
+                        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        val primaryClip = runCatching { cm?.primaryClip }.getOrNull()
                         if (primaryClip != null && primaryClip.itemCount > 0) {
-                            if (container.keyStore.redactSensitiveNodes &&
-                                PrivacyRedactor.isClipboardMarkedSensitive(primaryClip)
-                            ) {
+                            clipboardReadDone = true
+                            if (PrivacyRedactor.isClipboardMarkedSensitive(primaryClip)) {
                                 errorMessage = "Sensitive clipboard item protected by Privacy Guard."
                             } else {
                                 val rawClip = primaryClip.getItemAt(0)

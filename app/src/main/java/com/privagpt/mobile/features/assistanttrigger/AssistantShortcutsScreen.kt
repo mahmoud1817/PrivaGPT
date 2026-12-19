@@ -62,7 +62,10 @@ import com.privagpt.mobile.ui.theme.tr
 import kotlin.math.roundToLong
 
 @Composable
-fun AssistantShortcutsScreen(onBack: () -> Unit) {
+fun AssistantShortcutsScreen(
+    onBack: () -> Unit,
+    showBackButton: Boolean = true
+) {
     val ctx = LocalContext.current
     val container = remember { (ctx.applicationContext as PrivaGptApplication).container }
     val prefs = remember { ctx.getSharedPreferences(SecureKeyStore.PUBLIC_PREFS, Context.MODE_PRIVATE) }
@@ -141,10 +144,12 @@ fun AssistantShortcutsScreen(onBack: () -> Unit) {
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = if (showBackButton) Arrangement.SpaceBetween else Arrangement.End,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            ToolBackButton(onBack = onBack)
+            if (showBackButton) {
+                ToolBackButton(onBack = onBack)
+            }
             Surface(
                 shape = RoundedCornerShape(999.dp),
                 color = if (isDefaultAssistant) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
@@ -221,10 +226,12 @@ fun AssistantShortcutsScreen(onBack: () -> Unit) {
                         else "مشغل الشاشة الرئيسية لا يدعم طلب إضافة الاختصار"
                     }
                 ) { Text("أضف اختصار المساعد على الشاشة الرئيسية") }
-                OutlinedButton(
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = { SuperToolActivity.launch(ctx, SuperToolId.WIDGETS_GALLERY) }
-                ) { Text("الويدجيتس واختصارات الترجمة ودائرة البحث") }
+                if (showBackButton) {
+                    OutlinedButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = { SuperToolActivity.launch(ctx, SuperToolId.WIDGETS_GALLERY) }
+                    ) { Text("الويدجيتس واختصارات الترجمة ودائرة البحث") }
+                }
             }
         }
 

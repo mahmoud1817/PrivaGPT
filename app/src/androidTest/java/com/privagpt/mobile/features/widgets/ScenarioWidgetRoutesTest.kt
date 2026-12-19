@@ -20,15 +20,9 @@ class ScenarioWidgetRoutesTest {
 
     @Test fun toolsOpenDirectlyAndDoNotDispatchServices() {
         val cases = mapOf(
-            ScenarioAction.MEMO to SuperToolId.VOICE_MEMO,
-            ScenarioAction.READER to SuperToolId.AUDIO_READER,
-            ScenarioAction.FOCUS to SuperToolId.FOCUS_POMODORO,
-            ScenarioAction.CARDS to SuperToolId.STUDY_FLASHCARDS,
-            ScenarioAction.TASKS to SuperToolId.TASKS_PLANNER,
-            ScenarioAction.HABITS to SuperToolId.HABIT_TRACKER,
-            ScenarioAction.PDF to SuperToolId.PDF_TOOLKIT,
-            ScenarioAction.QR to SuperToolId.QR_STUDIO,
-            ScenarioAction.TEXT to SuperToolId.DOC_DIFF_CLEANER
+            ScenarioAction.CIRCLE to SuperToolId.CIRCLE_TO_SEARCH,
+            ScenarioAction.PERMISSIONS to SuperToolId.APP_INSPECTOR,
+            ScenarioAction.WIDGETS to SuperToolId.WIDGETS_GALLERY
         )
         cases.forEach { (action, tool) ->
             val intent = action.intent(context)
@@ -37,7 +31,7 @@ class ScenarioWidgetRoutesTest {
             assertFalse(intent.hasExtra(SuperToolActivity.EXTRA_DISPATCH_SHORTCUT))
             assertTrue(intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
         }
-        assertNotEquals(ScenarioAction.PDF.pendingIntent(context), ScenarioAction.QR.pendingIntent(context))
+        assertNotEquals(ScenarioAction.CIRCLE.pendingIntent(context), ScenarioAction.PERMISSIONS.pendingIntent(context))
     }
 
     @Test fun filesChatAndVoiceOpenExpectedScreenWithoutAutoMic() {

@@ -90,7 +90,11 @@ class PrivaAccessibilityService : AccessibilityService() {
             if (cm != null && clipboardListener == null) {
                 val listener = ClipboardManager.OnPrimaryClipChangedListener {
                     val ks = (applicationContext as? PrivaGptApplication)?.container?.keyStore
-                    val fgPkg = runCatching { getForegroundPackage(excludeOwnApp = true) }.getOrNull()
+                    val fgPkg = runCatching {
+                        getForegroundPackage(excludeOwnApp = true).ifBlank {
+                            rootInActiveWindow?.packageName?.toString().orEmpty()
+                        }
+                    }.getOrNull()
                     FloatingSmartPortalRail.onClipboardChanged(
                         service = this@PrivaAccessibilityService,
                         foregroundPkg = fgPkg,
@@ -143,7 +147,13 @@ class PrivaAccessibilityService : AccessibilityService() {
             service = this,
             event = event,
             customBlockedPackages = ksImmediate?.customBlockedPackages ?: emptySet(),
-            foregroundPackageProvider = { runCatching { getForegroundPackage(excludeOwnApp = true) }.getOrNull() }
+            foregroundPackageProvider = {
+                runCatching {
+                    getForegroundPackage(excludeOwnApp = true).ifBlank {
+                        rootInActiveWindow?.packageName?.toString().orEmpty()
+                    }
+                }.getOrNull()
+            }
         )
         val pkg = event.packageName?.toString()?.trim().orEmpty()
         if (pkg.isEmpty() || pkg == packageName || pkg == "com.android.systemui") return

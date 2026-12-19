@@ -364,11 +364,8 @@ class LocalModelManager(
                     ctxLen = 2048
                 }
                 val threads = keyStore.resolvedLocalThreads(profile).coerceIn(1, profile.cpuCores)
-                val maxTokens = when (profile.tier) {
-                    DeviceTier.ENTRY -> 384
-                    DeviceTier.MID -> 512
-                    DeviceTier.FLAGSHIP -> 768
-                }
+                val maxTokens = keyStore.resolvedGenerationMaxTokens(profile)
+                val temperature = keyStore.generationTemperature.coerceIn(0.0f, 1.5f)
                 val batchSize = when (profile.tier) {
                     DeviceTier.ENTRY -> 128
                     DeviceTier.MID -> 256
@@ -378,7 +375,7 @@ class LocalModelManager(
                 val candidatePaths = resolveCandidatePaths(target)
 
                 fun applyDecodeParams(tokens: Int) = LlamaBridge.updateGenerateParams(
-                    temperature = 0.55f,
+                    temperature = temperature,
                     maxTokens = tokens,
                     topP = 0.92f,
                     topK = 40,
@@ -608,6 +605,43 @@ class LocalModelManager(
                     val note = "${_state.value.loadedModelName} • KV context cleared (warm in RAM)"
                     _state.update { it.copy(statusNote = note) }
                     note
+                }
+            }
+        }
+    }
+
+    /**
+     * Applies updated temperature / maxTokens / ctxLen / threads to the native llama.cpp runtime
+     * if a GGUF model is currently loaded (outside any in-flight generation).
+     */
+    suspend fun applyLiveGenerationParams(profile: HardwareProfile) = withContext(Dispatchers.IO) {
+        if (_state.value.loadedFormat != LocalModelFormat.GGUF || _state.value.loadedModelPath == null) return@withContext
+        inferenceMutex.withLock {
+            modelMutex.withLock {
+                if (_state.value.loadedFormat != LocalModelFormat.GGUF || _state.value.loadedModelPath == null) return@withContext
+                val ctxLen = keyStore.resolvedLocalContextSize(profile).coerceIn(512, maxOf(profile.recommendedContextSize, 4096))
+                val threads = keyStore.resolvedLocalThreads(profile).coerceIn(1, profile.cpuCores)
+                val maxTokens = keyStore.resolvedGenerationMaxTokens(profile)
+                val temperature = keyStore.generationTemperature.coerceIn(0.0f, 1.5f)
+                val batchSize = when (profile.tier) {
+                    DeviceTier.ENTRY -> 128
+                    DeviceTier.MID -> 256
+                    DeviceTier.FLAGSHIP -> 512
+                }
+                runCatching {
+                    LlamaBridge.updateGenerateParams(
+                        temperature = temperature,
+                        maxTokens = maxTokens,
+                        topP = 0.92f,
+                        topK = 40,
+                        repeatPenalty = 1.12f,
+                        contextLength = ctxLen,
+                        numThreads = threads,
+                        useMmap = true,
+                        flashAttention = profile.tier != DeviceTier.ENTRY,
+                        batchSize = batchSize,
+                        gpuLayers = 0
+                    )
                 }
             }
         }

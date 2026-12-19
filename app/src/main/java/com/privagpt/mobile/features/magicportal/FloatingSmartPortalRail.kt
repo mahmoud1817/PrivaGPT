@@ -11,8 +11,10 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.text.InputType
 import android.text.TextUtils
+import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -30,7 +32,7 @@ import com.privagpt.mobile.ui.theme.AppLocale
 
 /**
  * Instant Floating Tooltip capsule bar over selected or copied text using
- * [WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY].
+ * [WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY].
  * Bypasses Android's buried "⋮ More" overflow menu — including over browsers (Chrome/Firefox/WebViews)
  * via two fail-closed paths:
  *  (a) Accessibility text selection events (`TYPE_VIEW_TEXT_SELECTION_CHANGED`).
@@ -40,6 +42,7 @@ import com.privagpt.mobile.ui.theme.AppLocale
  */
 object FloatingSmartPortalRail {
 
+    private const val TAG = "FloatingSmartPortalRail"
     private const val PREF_AUTO_RAIL = "smart_portal_auto_rail_enabled"
     private const val PREF_COPY_TRIGGER = "smart_portal_copy_trigger_enabled"
     private const val AUTO_DISMISS_MS = 7_500L
@@ -52,6 +55,8 @@ object FloatingSmartPortalRail {
     private var pendingCopyRunnable: Runnable? = null
     private var lastCopyTriggerElapsedMs: Long = 0L
     private var lastTriggeredClip: String? = null
+    private var activeTooltipPackage: String? = null
+    private var pendingCopyPackage: String? = null
 
     fun isEnabled(context: Context): Boolean =
         context.getSharedPreferences(SecureKeyStore.PUBLIC_PREFS, Context.MODE_PRIVATE)
@@ -133,6 +138,17 @@ object FloatingSmartPortalRail {
         return true
     }
 
+    internal fun hasNonEmptySelectionRange(
+        fromIndex: Int,
+        toIndex: Int,
+        nodeSelectionStart: Int,
+        nodeSelectionEnd: Int
+    ): Boolean {
+        if (fromIndex >= 0 && toIndex > fromIndex) return true
+        if (nodeSelectionStart >= 0 && nodeSelectionEnd >= 0 && nodeSelectionStart != nodeSelectionEnd) return true
+        return false
+    }
+
     fun onAccessibilityEvent(
         service: AccessibilityService,
         event: AccessibilityEvent,
@@ -141,8 +157,14 @@ object FloatingSmartPortalRail {
     ) {
         val type = event.eventType
         if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            val pkg = event.packageName?.toString().orEmpty()
-            if (pkg != service.packageName) {
+            val pkg = event.packageName?.toString()?.trim().orEmpty()
+            val blockedOrUnknown = pkg.isEmpty() ||
+                pkg.equals("unknown", ignoreCase = true) ||
+                PrivacyRedactor.isSensitivePackage(pkg, customBlockedPackages)
+            val sameAppPopupTransition = !blockedOrUnknown &&
+                pkg != service.packageName &&
+                (pkg == activeTooltipPackage || pkg == pendingCopyPackage)
+            if (!sameAppPopupTransition && pkg != service.packageName) {
                 cancelPendingCopyTrigger()
                 dismiss()
             }
@@ -154,7 +176,7 @@ object FloatingSmartPortalRail {
             return
         }
 
-        // Path (a): Direct text selection event (standard Android EditText / TextView)
+        // Path (a): Direct text selection event (standard Android EditText / TextView / Browser WebView)
         if (type == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED) {
             val eventPkg = event.packageName?.toString()
             if (!shouldAllowTooltipForPackage(eventPkg, service.packageName, customBlockedPackages)) {
@@ -168,14 +190,25 @@ object FloatingSmartPortalRail {
                     dismiss()
                     return
                 }
+                if (event.isPassword || (source != null && isSensitiveNode(source)) || hasSensitiveFocusedNode(service)) {
+                    dismiss()
+                    return
+                }
                 val selected = extractSafeSelectedText(event, source)
-                if (selected.isNullOrBlank()) {
+                val hasRange = hasNonEmptySelectionRange(
+                    fromIndex = event.fromIndex,
+                    toIndex = event.toIndex,
+                    nodeSelectionStart = source?.textSelectionStart ?: -1,
+                    nodeSelectionEnd = source?.textSelectionEnd ?: -1
+                )
+                if (selected.isNullOrBlank() && !hasRange) {
                     dismiss()
                     return
                 }
                 val anchorY = computeAnchorTopPx(service, source)
+                val safePkg = nodePkg?.takeIf { it.isNotBlank() } ?: eventPkg
                 mainHandler.post {
-                    showTooltip(service, selected, anchorY)
+                    showTooltip(service, selected, anchorY, safePkg)
                 }
             } finally {
                 @Suppress("DEPRECATION")
@@ -187,10 +220,22 @@ object FloatingSmartPortalRail {
         // Path (b): Instant Copy trigger over browsers (Chrome/Firefox/WebViews) & non-sensitive apps
         if (!isCopyTriggerEnabled(service)) return
 
-        val isCopyClick = type == AccessibilityEvent.TYPE_VIEW_CLICKED && (
-            isCopyActionLabel(event.contentDescription) ||
+        var isCopyClick = false
+        if (type == AccessibilityEvent.TYPE_VIEW_CLICKED) {
+            isCopyClick = isCopyActionLabel(event.contentDescription) ||
                 event.text.orEmpty().any { isCopyActionLabel(it) }
-            )
+            if (!isCopyClick) {
+                val src = runCatching { event.source }.getOrNull()
+                if (src != null) {
+                    try {
+                        isCopyClick = isCopyActionLabel(src.text) || isCopyActionLabel(src.contentDescription)
+                    } finally {
+                        @Suppress("DEPRECATION")
+                        runCatching { src.recycle() }
+                    }
+                }
+            }
+        }
         val isCopyToast = (type == AccessibilityEvent.TYPE_ANNOUNCEMENT ||
             type == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) &&
             event.text.orEmpty().any { isCopyConfirmationAnnouncement(it) }
@@ -212,7 +257,7 @@ object FloatingSmartPortalRail {
             return
         }
         val anchorY = computeDefaultBrowserAnchorPx(service)
-        scheduleCopyTooltip(service, resolvedPkg, customBlockedPackages, anchorY, delayMs = if (isCopyClick) 180L else 60L)
+        scheduleCopyTooltip(service, resolvedPkg, customBlockedPackages, anchorY, delayMs = if (isCopyClick) 140L else 60L)
     }
 
     /** Called by [PrivaAccessibilityService]'s clipboard listener when a copy occurs. */
@@ -242,8 +287,10 @@ object FloatingSmartPortalRail {
         delayMs: Long
     ) {
         cancelPendingCopyTrigger()
+        pendingCopyPackage = foregroundPkg
         val runnable = Runnable {
             pendingCopyRunnable = null
+            pendingCopyPackage = null
             if (!isEnabled(service) || !isCopyTriggerEnabled(service)) return@Runnable
             if (!shouldAllowTooltipForPackage(foregroundPkg, service.packageName, customBlockedPackages)) {
                 dismissInternal()
@@ -283,9 +330,9 @@ object FloatingSmartPortalRail {
             lastCopyTriggerElapsedMs = now
             lastTriggeredClip = dedupKey
 
-            // If clipText is null (Android 10+ background clipboard gate), tooltip pills hand off
-            // to focused ProcessTextActivity which safely reads & checks clipboard on focus.
-            showTooltip(service, clipText, anchorY)
+            // If clipText is null (Android 10-16 background clipboard gate), tooltip pills hand off
+            // to focused ProcessTextActivity which safely reads & checks clipboard onWindowFocusChanged(true).
+            showTooltip(service, clipText, anchorY, foregroundPkg)
         }
         pendingCopyRunnable = runnable
         mainHandler.postDelayed(runnable, delayMs)
@@ -294,6 +341,7 @@ object FloatingSmartPortalRail {
     private fun cancelPendingCopyTrigger() {
         pendingCopyRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingCopyRunnable = null
+        pendingCopyPackage = null
     }
 
     private fun hasSensitiveFocusedNode(service: AccessibilityService): Boolean {
@@ -380,11 +428,15 @@ object FloatingSmartPortalRail {
         }
     }
 
-    private fun showTooltip(service: AccessibilityService, selectedText: String?, yPx: Int) {
+    private fun showTooltip(service: AccessibilityService, selectedText: String?, yPx: Int, targetPkg: String? = null) {
         dismissInternal()
         if (selectedText != null) {
             val analysis = MagicPortalEngine.analyze(selectedText)
             if (analysis.isSensitive) return
+        }
+        if (!Settings.canDrawOverlays(service)) {
+            Log.e(TAG, "Cannot display Floating Tooltip: Settings.canDrawOverlays() is false")
+            return
         }
 
         val wm = service.getSystemService(WindowManager::class.java) ?: return
@@ -457,11 +509,10 @@ object FloatingSmartPortalRail {
             addView(row)
         }
 
-        val maxWidth = (service.resources.displayMetrics.widthPixels * 0.94f).toInt()
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
@@ -470,15 +521,20 @@ object FloatingSmartPortalRail {
             y = yPx
             width = WindowManager.LayoutParams.WRAP_CONTENT
         }
-        shell.layoutParams = WindowManager.LayoutParams().apply { width = maxWidth }
 
-        runCatching {
+        try {
             wm.addView(shell, params)
             attachedView = shell
             attachedWm = wm
+            activeTooltipPackage = targetPkg
             val autoHide = Runnable { dismissInternal() }
             dismissRunnable = autoHide
             mainHandler.postDelayed(autoHide, AUTO_DISMISS_MS)
+        } catch (t: Throwable) {
+            Log.e(TAG, "WindowManager.addView failed for Floating Tooltip (TYPE_APPLICATION_OVERLAY)", t)
+            attachedView = null
+            attachedWm = null
+            activeTooltipPackage = null
         }
     }
 
@@ -496,8 +552,13 @@ object FloatingSmartPortalRail {
         val wm = attachedWm
         attachedView = null
         attachedWm = null
+        activeTooltipPackage = null
         if (v != null && wm != null) {
-            runCatching { wm.removeViewImmediate(v) }
+            try {
+                wm.removeViewImmediate(v)
+            } catch (t: Throwable) {
+                Log.e(TAG, "WindowManager.removeViewImmediate failed for Floating Tooltip", t)
+            }
         }
     }
 

@@ -157,15 +157,15 @@ object UnifiedToolCatalog {
             superToolId = SuperToolId.APP_INSPECTOR,
             isAssistantCapability = false
         ),
-        // 8) Smart Widgets
+        // 8) Smart Widgets & Hardware/Home Shortcuts
         UnifiedToolEntry(
             key = SuperToolId.WIDGETS_GALLERY.id,
             emoji = "🧩",
             titleAr = "الويدجيتس والاختصارات (Smart Widgets)",
-            subtitleAr = "تثبيت أدوات مصغّرة واختصارات مباشرة للشاشة الرئيسية",
-            titleEn = "Smart Widgets",
-            subtitleEn = "Pin home-screen widgets and direct shortcuts for core assistant tasks",
-            keywords = "widgets shortcuts launcher home pin ويدجيتس اختصارات الشاشة الرئيسية",
+            subtitleAr = "اختصارات أزرار الهاردوير وتشغيل المساعد + تثبيت الويدجيتس واختصارات الشاشة الرئيسية",
+            titleEn = "Smart Widgets & Shortcuts",
+            subtitleEn = "Hardware button & Assistant triggers plus home-screen widgets and shortcuts",
+            keywords = "widgets shortcuts launcher home pin hardware volume assistant trigger macros ويدجيتس اختصارات الشاشة الرئيسية أزرار الهاردوير الصوت المساعد",
             category = SuperToolCategory.ASSISTANT_AUTOMATION,
             superToolId = SuperToolId.WIDGETS_GALLERY,
             isAssistantCapability = false

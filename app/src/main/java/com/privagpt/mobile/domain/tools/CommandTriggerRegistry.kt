@@ -125,12 +125,6 @@ object CommandTriggerRegistry {
             titleAr = "إعدادات الشاشة",
             titleEn = "Display Settings",
             defaultTriggers = listOf("إعدادات الشاشة", "display settings")
-        ),
-        BuiltinTaskOption(
-            targetValue = "tool:prayer_hijri",
-            titleAr = "مواقيت الصلاة والقبلة",
-            titleEn = "Prayer Times & Qibla",
-            defaultTriggers = listOf("مواقيت الصلاة", "القبلة", "prayer times")
         )
     )
 

@@ -1,8 +1,6 @@
 package com.privagpt.mobile.features.superhub
 
 import com.privagpt.mobile.features.directchat.DirectChatEngine
-import com.privagpt.mobile.features.prayerhijri.PrayerHijriEngine
-import com.privagpt.mobile.features.worldclock.WorldClockEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -45,13 +43,7 @@ class CatalogSplitAndLocalizationTest {
     }
 
     @Test
-    fun `prayer times, world clock, and direct chat contain zero country flag emojis`() {
-        PrayerHijriEngine.CITIES.forEach { city ->
-            assertFalse("Prayer city ${city.id} has flag", containsFlagEmoji(city.nameAr) || containsFlagEmoji(city.nameEn))
-        }
-        WorldClockEngine.CITIES.forEach { city ->
-            assertFalse("WorldClock city ${city.id} has flag", containsFlagEmoji(city.labelAr) || containsFlagEmoji(city.labelEn))
-        }
+    fun `direct chat contains zero country flag emojis`() {
         DirectChatEngine.COUNTRY_CODES.forEach { (code, label) ->
             assertFalse("Country code $code has flag", containsFlagEmoji(label))
         }

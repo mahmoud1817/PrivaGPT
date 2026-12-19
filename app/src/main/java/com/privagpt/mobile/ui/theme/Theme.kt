@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.view.View
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.LocalContentColor
@@ -147,6 +148,7 @@ private val PrivaTypography = Typography(
 )
 
 internal fun normalizeThemeId(raw: String?): String = when (raw?.trim()?.lowercase()) {
+    SYSTEM_AUTO -> SYSTEM_AUTO
     AURORA -> AURORA
     DAYLIGHT -> DAYLIGHT
     CYBER, "violet" -> CYBER
@@ -373,11 +375,17 @@ fun PrivaGptTheme(content: @Composable () -> Unit) {
     val resources = remember(context, config) {
         context.createConfigurationContext(config).resources
     }
-    val spec = remember(theme) { resolveThemeSpec(theme) }
+    val systemDark = isSystemInDarkTheme()
+    val effectiveThemeId = if (theme == SYSTEM_AUTO) {
+        if (systemDark) EMERALD else DAYLIGHT
+    } else {
+        theme
+    }
+    val spec = remember(effectiveThemeId) { resolveThemeSpec(effectiveThemeId) }
     val layoutDir = if (config.layoutDirection == View.LAYOUT_DIRECTION_RTL) LayoutDirection.Rtl else LayoutDirection.Ltr
 
     CompositionLocalProvider(
-        LocalAppearance provides spec.id,
+        LocalAppearance provides theme,
         LocalReducedMotion provides reducedMotion,
         LocalThemeSpec provides spec,
         LocalContentColor provides spec.colorScheme.onBackground,

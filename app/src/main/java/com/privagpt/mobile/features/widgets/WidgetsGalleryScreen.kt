@@ -28,9 +28,16 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import com.privagpt.mobile.R
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.FilterChip
 import com.privagpt.mobile.features.assistanttrigger.AssistantPopupActivity
+import com.privagpt.mobile.features.assistanttrigger.AssistantShortcutsScreen
 import com.privagpt.mobile.features.assistanttrigger.ShortcutTargetAction
+import com.privagpt.mobile.features.macros.MacroRoutinesScreen
 import com.privagpt.mobile.features.superhub.SuperToolActivity
+import com.privagpt.mobile.features.superhub.SuperToolId
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -62,11 +69,18 @@ private data class WidgetSpecItem(
     val providerClass: Class<*>
 )
 
+private enum class ShortcutsHubTab {
+    WIDGETS_HOME,
+    HARDWARE_ASSISTANT
+}
+
 @Composable
 fun WidgetsGalleryScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
     val isAr = isArabicUi()
     fun choose(ar: String, en: String) = if (isAr) ar else en
+    var activeTab by rememberSaveable { mutableStateOf(ShortcutsHubTab.WIDGETS_HOME) }
+    var showMacros by rememberSaveable { mutableStateOf(false) }
     var showMoreShortcuts by remember { mutableStateOf(false) }
     val mgr = remember { AppWidgetManager.getInstance(ctx) }
     val pinSupported = remember {
@@ -76,6 +90,12 @@ fun WidgetsGalleryScreen(onBack: () -> Unit) {
     LifecycleResumeEffect(ctx) {
         refreshTick++
         onPauseOrDispose { }
+    }
+
+    if (showMacros) {
+        BackHandler { showMacros = false }
+        MacroRoutinesScreen(onBack = { showMacros = false })
+        return
     }
 
     val widgets = remember {
@@ -155,29 +175,72 @@ fun WidgetsGalleryScreen(onBack: () -> Unit) {
         )
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
+    Column(modifier = Modifier.fillMaxSize()) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             ToolBackButton(onBack = onBack)
-            Button(
-                onClick = {
-                    WidgetDataHelper.refreshAllWidgets(ctx)
-                    refreshTick++
-                    Toast.makeText(ctx, choose("تم تحديث الأدوات المصغّرة المثبتة", "Installed widgets refreshed"), Toast.LENGTH_SHORT).show()
+            if (activeTab == ShortcutsHubTab.WIDGETS_HOME) {
+                Button(
+                    onClick = {
+                        WidgetDataHelper.refreshAllWidgets(ctx)
+                        refreshTick++
+                        Toast.makeText(ctx, choose("تم تحديث الأدوات المصغّرة المثبتة", "Installed widgets refreshed"), Toast.LENGTH_SHORT).show()
+                    }
+                ) {
+                    Text(tr("تحديث الكل", "Refresh all"))
                 }
-            ) {
-                Text(tr("تحديث الكل", "Refresh all"))
             }
         }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FilterChip(
+                selected = activeTab == ShortcutsHubTab.WIDGETS_HOME,
+                onClick = { activeTab = ShortcutsHubTab.WIDGETS_HOME },
+                modifier = Modifier.weight(1f),
+                label = {
+                    Text(
+                        tr("الويدجيتس والشاشة الرئيسية", "Widgets & Home"),
+                        maxLines = 1
+                    )
+                }
+            )
+            FilterChip(
+                selected = activeTab == ShortcutsHubTab.HARDWARE_ASSISTANT,
+                onClick = { activeTab = ShortcutsHubTab.HARDWARE_ASSISTANT },
+                modifier = Modifier.weight(1f),
+                label = {
+                    Text(
+                        tr("أزرار الهاردوير والمساعد", "Hardware & Assistant"),
+                        maxLines = 1
+                    )
+                }
+            )
+        }
+
+        if (activeTab == ShortcutsHubTab.HARDWARE_ASSISTANT) {
+            Box(modifier = Modifier.weight(1f)) {
+                AssistantShortcutsScreen(onBack = onBack, showBackButton = false)
+            }
+            return
+        }
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
 
         Text(
             text = tr("الأدوات المصغّرة للشاشة الرئيسية (${widgets.size})", "Home screen widgets (${widgets.size})"),
@@ -256,6 +319,12 @@ fun WidgetsGalleryScreen(onBack: () -> Unit) {
                     }
                 }
 
+                OutlinedButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { showMacros = true }
+                ) {
+                    Text(tr("⚡ فتح الروتين والأتمتة بضغطة واحدة (Macros)", "⚡ Open 1-Tap Routines & Macros"))
+                }
             }
         }
 
@@ -342,6 +411,7 @@ fun WidgetsGalleryScreen(onBack: () -> Unit) {
                     }
                 }
             }
+        }
         }
     }
 }

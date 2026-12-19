@@ -34,6 +34,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -42,9 +43,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -1051,6 +1055,10 @@ internal fun AiEngineScreen(vm: PrivaViewModel, panel: EngineSettingsPanel = Eng
             }
         }
 
+        if (panel.includes(EngineSettingsPanel.LOCAL) || panel.includes(EngineSettingsPanel.PROVIDER)) {
+            AdvancedGenerationControlsCard(vm = vm, config = config, profile = profile)
+        }
+
     }
 
     if (showCloudModelPicker && discoveredCloudModels.isNotEmpty()) {
@@ -1173,6 +1181,142 @@ internal fun AiEngineScreen(vm: PrivaViewModel, panel: EngineSettingsPanel = Eng
                 }
             }
         )
+    }
+}
+
+@Composable
+internal fun AdvancedGenerationControlsCard(
+    vm: PrivaViewModel,
+    config: com.privagpt.mobile.features.engine.EngineConfigUiState,
+    profile: com.privagpt.mobile.core.hardware.HardwareProfile
+) {
+    val cyan = themeCyan()
+    val maxCores = profile.cpuCores.coerceAtLeast(1)
+    var tempDraft by remember(config.generationTemperature) { mutableFloatStateOf(config.generationTemperature) }
+    var maxTokensDraft by remember(config.generationMaxTokens) { mutableIntStateOf(config.generationMaxTokens) }
+    var ctxDraft by remember(config.contextSize) { mutableIntStateOf(config.contextSize) }
+    var threadsDraft by remember(config.threads, maxCores) { mutableIntStateOf(config.threads.coerceIn(1, maxCores)) }
+
+    Card(shape = MaterialTheme.shapes.medium, modifier = Modifier.themeCardBorder()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        tr("التحكم المتقدم في التوليد", "Advanced Generation Controls"),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        tr(
+                            "تُطبّق القيم فعلياً على التوليد المحلي والسحابي.",
+                            "Applied directly to both Local GGUF and Cloud API generation."
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                TextButton(onClick = { vm.resetGenerationDefaults() }) {
+                    Text(tr("استعادة الافتراضي", "Reset defaults"))
+                }
+            }
+
+            // Temperature
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(tr("درجة الإبداع (Temperature)", "Temperature"), style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        String.format(Locale.US, "%.2f", tempDraft),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontFamily = FontFamily.Monospace,
+                        color = cyan
+                    )
+                }
+                Slider(
+                    value = tempDraft,
+                    onValueChange = { tempDraft = ((it * 20f).roundToInt() / 20f).coerceIn(0.0f, 1.5f) },
+                    onValueChangeFinished = {
+                        vm.updateGenerationParams(tempDraft, maxTokensDraft, ctxDraft, threadsDraft)
+                    },
+                    valueRange = 0.0f..1.5f
+                )
+            }
+
+            // Max Tokens
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(tr("الحد الأقصى للرموز (Max Tokens)", "Max Tokens"), style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        if (config.isCustomMaxTokens) "$maxTokensDraft" else "$maxTokensDraft (${tr("تلقائي", "Auto")})",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontFamily = FontFamily.Monospace,
+                        color = cyan
+                    )
+                }
+                Slider(
+                    value = maxTokensDraft.toFloat().coerceIn(128f, 4096f),
+                    onValueChange = { raw ->
+                        maxTokensDraft = ((raw / 128f).roundToInt() * 128).coerceIn(128, 4096)
+                    },
+                    onValueChangeFinished = {
+                        vm.updateGenerationParams(tempDraft, maxTokensDraft, ctxDraft, threadsDraft)
+                    },
+                    valueRange = 128f..4096f
+                )
+            }
+
+            // Local Context Size
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(tr("حجم السياق المحلي (Context Size)", "Local Context Size"), style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        "$ctxDraft tokens",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontFamily = FontFamily.Monospace,
+                        color = cyan
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf(1024, 2048, 4096).forEach { size ->
+                        FilterChip(
+                            selected = ctxDraft == size,
+                            onClick = {
+                                ctxDraft = size
+                                vm.updateGenerationParams(tempDraft, maxTokensDraft, ctxDraft, threadsDraft)
+                            },
+                            label = { Text("${size / 1024}K") }
+                        )
+                    }
+                }
+            }
+
+            // Local CPU Threads
+            if (maxCores > 1) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(tr("خيوط المعالج للمحلي (CPU Threads)", "Local CPU Threads"), style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            "$threadsDraft / $maxCores",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontFamily = FontFamily.Monospace,
+                            color = cyan
+                        )
+                    }
+                    Slider(
+                        value = threadsDraft.toFloat(),
+                        onValueChange = { threadsDraft = it.roundToInt().coerceIn(1, maxCores) },
+                        onValueChangeFinished = {
+                            vm.updateGenerationParams(tempDraft, maxTokensDraft, ctxDraft, threadsDraft)
+                        },
+                        valueRange = 1f..maxCores.toFloat(),
+                        steps = (maxCores - 2).coerceAtLeast(0)
+                    )
+                }
+            }
+        }
     }
 }
 

@@ -54,7 +54,14 @@ data class EngineConfigUiState(
     val feedbackMessage: String? = null,
     val localRoleModels: Map<ModelRole, String> = emptyMap(),
     val cloudRoleModels: Map<ModelRole, String> = emptyMap(),
-    val configuredOrigins: Set<String> = emptySet()
+    val configuredOrigins: Set<String> = emptySet(),
+    val generationTemperature: Float = com.privagpt.mobile.core.security.SecureKeyStore.DEFAULT_TEMPERATURE,
+    val generationMaxTokens: Int = 512,
+    val isCustomMaxTokens: Boolean = false,
+    val chatDefaultWebSearch: Boolean = false,
+    val chatShowModelStatusBar: Boolean = true,
+    val chatAutoSendVoice: Boolean = true,
+    val acknowledgedCloudCount: Int = 0
 )
 
 enum class ModelUnloadState { IDLE, WAITING, RELEASED, ALREADY_UNLOADED, FAILED }
@@ -193,7 +200,14 @@ class EngineController(
             statelessFreshContext = ks.statelessFreshContext,
             localRoleModels = localRoleModels(),
             cloudRoleModels = cloudRoleModels(),
-            configuredOrigins = ks.configuredPresetOrigins()
+            configuredOrigins = ks.configuredPresetOrigins(),
+            generationTemperature = ks.generationTemperature,
+            generationMaxTokens = ks.resolvedGenerationMaxTokens(profile),
+            isCustomMaxTokens = ks.generationMaxTokens > 0,
+            chatDefaultWebSearch = ks.chatDefaultWebSearch,
+            chatShowModelStatusBar = ks.chatShowModelStatusBar,
+            chatAutoSendVoice = ks.chatAutoSendVoice,
+            acknowledgedCloudCount = ks.acknowledgedCloudProviders.size
         )
     }
 
@@ -227,7 +241,21 @@ class EngineController(
         val req = _pendingCloudDisclosure.value ?: return
         container.keyStore.acknowledgeCloudProvider(req.providerKey)
         _pendingCloudDisclosure.value = null
+        _engineConfig.update { it.copy(acknowledgedCloudCount = container.keyStore.acknowledgedCloudProviders.size) }
         commitAiMode(req.requestedMode)
+    }
+
+    fun resetCloudAcknowledgements() {
+        container.keyStore.clearAcknowledgedCloudProviders()
+        _engineConfig.update {
+            it.copy(
+                acknowledgedCloudCount = 0,
+                feedbackMessage = AppLocale.pick(
+                    "تمت إعادة ضبط موافقات السحابة. سيطلب التطبيق تأكيدك مجدداً قبل أي اتصال سحابي.",
+                    "Cloud approvals reset. PrivaGPT will ask for confirmation again before any cloud connection."
+                )
+            )
+        }
     }
 
     fun cancelCloudDisclosureAndStayLocal() {
@@ -808,6 +836,116 @@ class EngineController(
                 gpuLayers = gpuLayers,
                 idleUnloadSec = idleUnloadSec
             )
+        }
+        scope.launch {
+            container.modelManager.applyLiveGenerationParams(container.hardwareProfile.value)
+        }
+    }
+
+    fun updateGenerationParams(temperature: Float, maxTokens: Int, ctxSize: Int, threads: Int) {
+        val ks = container.keyStore
+        val cleanTemp = temperature.coerceIn(0.0f, 1.5f)
+        val cleanMax = maxTokens.coerceIn(128, 4096)
+        val profile = container.hardwareProfile.value
+        val cleanCtx = ctxSize.coerceIn(512, maxOf(profile.recommendedContextSize, 4096))
+        val cleanThreads = threads.coerceIn(1, profile.cpuCores.coerceAtLeast(1))
+        ks.generationTemperature = cleanTemp
+        ks.generationMaxTokens = cleanMax
+        ks.localContextSize = cleanCtx
+        ks.localThreads = cleanThreads
+        _engineConfig.update {
+            it.copy(
+                generationTemperature = cleanTemp,
+                generationMaxTokens = cleanMax,
+                isCustomMaxTokens = true,
+                contextSize = cleanCtx,
+                threads = cleanThreads
+            )
+        }
+        scope.launch {
+            container.modelManager.applyLiveGenerationParams(profile)
+        }
+    }
+
+    fun resetGenerationDefaults() {
+        val profile = container.refreshHardwareProfile()
+        container.keyStore.resetGenerationDefaults()
+        val ks = container.keyStore
+        _engineConfig.update {
+            it.copy(
+                generationTemperature = ks.generationTemperature,
+                generationMaxTokens = ks.resolvedGenerationMaxTokens(profile),
+                isCustomMaxTokens = false,
+                contextSize = ks.resolvedLocalContextSize(profile),
+                threads = ks.resolvedLocalThreads(profile),
+                gpuLayers = ks.resolvedLocalGpuLayers(profile),
+                idleUnloadSec = ks.resolvedIdleUnloadSec(profile),
+                feedbackMessage = AppLocale.pick(
+                    "تمت استعادة إعدادات التوليد الافتراضية",
+                    "Restored default generation parameters"
+                )
+            )
+        }
+        scope.launch {
+            container.modelManager.applyLiveGenerationParams(profile)
+        }
+    }
+
+    fun setChatDefaultWebSearch(enabled: Boolean) {
+        container.keyStore.chatDefaultWebSearch = enabled
+        _engineConfig.update { it.copy(chatDefaultWebSearch = enabled) }
+    }
+
+    fun setChatShowModelStatusBar(enabled: Boolean) {
+        container.keyStore.chatShowModelStatusBar = enabled
+        _engineConfig.update { it.copy(chatShowModelStatusBar = enabled) }
+    }
+
+    fun setChatAutoSendVoice(enabled: Boolean) {
+        container.keyStore.chatAutoSendVoice = enabled
+        _engineConfig.update { it.copy(chatAutoSendVoice = enabled) }
+    }
+
+    fun computeTempCacheBytes(context: Context): Long {
+        fun dirSize(file: File): Long {
+            if (!file.exists()) return 0L
+            if (file.isFile) return file.length()
+            return file.listFiles()?.sumOf { dirSize(it) } ?: 0L
+        }
+        return runCatching { dirSize(context.cacheDir) }.getOrDefault(0L)
+    }
+
+    fun clearTempCacheSafe(context: Context, onComplete: (String) -> Unit = {}) {
+        scope.launch(Dispatchers.IO) {
+            val cacheRoot = context.cacheDir
+            var freedBytes = 0L
+            fun purgeChildren(dir: File) {
+                dir.listFiles()?.forEach { child ->
+                    // Never remove an actively loaded SAF GGUF cache directory while a model is loaded
+                    if (child.name == "gguf-saf" && container.modelManager.state.value.loadedModelPath != null) {
+                        return@forEach
+                    }
+                    if (child.isDirectory) {
+                        purgeChildren(child)
+                        if (child.listFiles().isNullOrEmpty()) runCatching { child.delete() }
+                    } else {
+                        val len = child.length()
+                        if (runCatching { child.delete() }.getOrDefault(false)) {
+                            freedBytes += len
+                        }
+                    }
+                }
+            }
+            runCatching { purgeChildren(cacheRoot) }
+            val freedMb = freedBytes / (1024.0 * 1024.0)
+            val msg = AppLocale.pick(
+                String.format(Locale.US, "تم تنظيف الكاش المؤقت بأمان (%.1f MB)", freedMb),
+                String.format(Locale.US, "Safely cleared temporary cache (%.1f MB)", freedMb)
+            )
+            _engineConfig.update { it.copy(feedbackMessage = msg) }
+            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                onComplete(msg)
+            }
         }
     }
 

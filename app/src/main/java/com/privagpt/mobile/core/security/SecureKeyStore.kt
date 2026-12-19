@@ -375,6 +375,26 @@ class SecureKeyStore(context: Context) {
         get() = prefs.getInt(KEY_LOCAL_IDLE_SEC, -1)
         set(value) = prefs.edit { putInt(KEY_LOCAL_IDLE_SEC, value) }
 
+    var generationTemperature: Float
+        get() = prefs.getFloat(KEY_GEN_TEMPERATURE, DEFAULT_TEMPERATURE).coerceIn(0.0f, 1.5f)
+        set(value) = prefs.edit { putFloat(KEY_GEN_TEMPERATURE, value.coerceIn(0.0f, 1.5f)) }
+
+    var generationMaxTokens: Int
+        get() = prefs.getInt(KEY_GEN_MAX_TOKENS, -1)
+        set(value) = prefs.edit { putInt(KEY_GEN_MAX_TOKENS, if (value <= 0) -1 else value.coerceIn(128, 4096)) }
+
+    var chatDefaultWebSearch: Boolean
+        get() = prefs.getBoolean(KEY_CHAT_DEFAULT_WEB, false)
+        set(value) = prefs.edit { putBoolean(KEY_CHAT_DEFAULT_WEB, value) }
+
+    var chatShowModelStatusBar: Boolean
+        get() = prefs.getBoolean(KEY_CHAT_SHOW_MODEL_BAR, true)
+        set(value) = prefs.edit { putBoolean(KEY_CHAT_SHOW_MODEL_BAR, value) }
+
+    var chatAutoSendVoice: Boolean
+        get() = prefs.getBoolean(KEY_CHAT_AUTO_SEND_VOICE, true)
+        set(value) = prefs.edit { putBoolean(KEY_CHAT_AUTO_SEND_VOICE, value) }
+
     fun resolvedLocalContextSize(profile: HardwareProfile): Int =
         localContextSize.takeIf { it > 0 } ?: profile.recommendedContextSize
 
@@ -386,6 +406,20 @@ class SecureKeyStore(context: Context) {
 
     fun resolvedIdleUnloadSec(profile: HardwareProfile): Int =
         localIdleUnloadSec.takeIf { it > 0 } ?: profile.idleUnloadTimeoutSec
+
+    fun resolvedGenerationMaxTokens(profile: HardwareProfile): Int =
+        generationMaxTokens.takeIf { it > 0 }?.coerceIn(128, 4096) ?: defaultMaxTokensFor(profile)
+
+    fun resetGenerationDefaults() {
+        prefs.edit {
+            remove(KEY_GEN_TEMPERATURE)
+            remove(KEY_GEN_MAX_TOKENS)
+            remove(KEY_LOCAL_CTX)
+            remove(KEY_LOCAL_THREADS)
+            remove(KEY_LOCAL_GPU_LAYERS)
+            remove(KEY_LOCAL_IDLE_SEC)
+        }
+    }
 
     /** The user's own language (subtitles and caller speech are translated into it). */
     var targetSubtitleLanguage: String
@@ -444,6 +478,10 @@ class SecureKeyStore(context: Context) {
         return acknowledgedCloudProviders.contains(providerKey.lowercase())
     }
 
+    fun clearAcknowledgedCloudProviders() {
+        acknowledgedCloudProviders = emptySet()
+    }
+
     var allowMobileDataDownloads: Boolean
         get() = prefs.getBoolean(KEY_ALLOW_MOBILE_DOWNLOADS, false)
         set(value) = prefs.edit { putBoolean(KEY_ALLOW_MOBILE_DOWNLOADS, value) }
@@ -485,6 +523,18 @@ class SecureKeyStore(context: Context) {
         private const val KEY_LOCAL_THREADS = "local_threads"
         private const val KEY_LOCAL_GPU_LAYERS = "local_gpu_layers"
         private const val KEY_LOCAL_IDLE_SEC = "local_idle_unload_sec"
+        private const val KEY_GEN_TEMPERATURE = "gen_temperature"
+        private const val KEY_GEN_MAX_TOKENS = "gen_max_tokens"
+        private const val KEY_CHAT_DEFAULT_WEB = "chat_default_web_search"
+        private const val KEY_CHAT_SHOW_MODEL_BAR = "chat_show_model_status_bar"
+        private const val KEY_CHAT_AUTO_SEND_VOICE = "chat_auto_send_voice"
+        const val DEFAULT_TEMPERATURE = 0.45f
+
+        fun defaultMaxTokensFor(profile: HardwareProfile): Int = when (profile.tier) {
+            com.privagpt.mobile.core.hardware.DeviceTier.ENTRY -> 384
+            com.privagpt.mobile.core.hardware.DeviceTier.MID -> 512
+            com.privagpt.mobile.core.hardware.DeviceTier.FLAGSHIP -> 768
+        }
         private const val KEY_TARGET_SUB_LANG = "target_sub_lang"
         private const val KEY_CALL_PARTNER_LANG = "call_partner_lang"
         private const val KEY_AGENT_MAX_STEPS = "agent_max_steps"

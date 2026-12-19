@@ -45,12 +45,12 @@ object MacroRoutinesEngine {
         MacroRoutine(
             id = "preset_study",
             emoji = "📚",
-            titleAr = "وضع المذاكرة العميقة",
-            subtitleAr = "تشغيل مؤقت التركيز + أصوات الدراسة + تنبيه صوتي",
+            titleAr = "وضع المهام المنظّم",
+            subtitleAr = "فتح جدول المهام المجدولة + تنبيه صوتي",
             isBuiltIn = true,
             steps = listOf(
-                MacroStep(MacroStepKind.SPEAK_TTS, "تم تفعيل وضع المذاكرة والتركيز", "نطق تأكيد البدء"),
-                MacroStep(MacroStepKind.OPEN_SUPER_TOOL, "focus_pomodoro", "فتح مؤقت بومودورو وأصوات التركيز")
+                MacroStep(MacroStepKind.SPEAK_TTS, "تم تفعيل وضع المهام والتنظيم", "نطق تأكيد البدء"),
+                MacroStep(MacroStepKind.OPEN_SUPER_TOOL, "tasks_planner", "فتح مدير المهام والجدولة")
             )
         ),
         MacroRoutine(

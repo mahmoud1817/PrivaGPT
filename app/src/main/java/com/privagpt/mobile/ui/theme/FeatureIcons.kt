@@ -38,7 +38,7 @@ internal fun featureIcon(key: String, category: SuperToolCategory? = null): Imag
     "flagship_web_search", "app_inspector" -> Icons.Default.Search
     "circle_to_search", "qr_studio", "flagship_photo_studio", "image_compressor" -> PrivaIcons.CenterFocusStrong
     "visible_voice_assistant", "voice_memo" -> PrivaIcons.Mic
-    "audio_reader", "sound_decibel_meter", "focus_pomodoro" -> PrivaIcons.Headphones
+    "audio_reader" -> PrivaIcons.Headphones
     "flagship_screen_translate", "flagship_live_subtitles", "translation_keyboard_settings" -> PrivaIcons.Subtitles
     "in_app_voice_call", "flagship_call_interpreter" -> Icons.Default.Phone
     "direct_chat", "flagship_auto_reply" -> PrivaIcons.Chat
@@ -49,11 +49,7 @@ internal fun featureIcon(key: String, category: SuperToolCategory? = null): Imag
     "floating_assistant_popup" -> PrivaIcons.AutoAwesome
     "encrypted_vault", "password_auditor", "scam_shield", "text_cypher_codec" -> Icons.Default.Lock
     "widgets_gallery" -> PrivaIcons.Dashboard
-    "world_clock" -> PrivaIcons.History
-    "prayer_hijri", "sensor_toolbox" -> Icons.Default.Place
-    "habit_tracker" -> Icons.Default.Favorite
-    "battery_lab" -> PrivaIcons.Bolt
-    "speed_reader_rsvp", "network_diag" -> PrivaIcons.Speed
+    "network_diag" -> PrivaIcons.Speed
     else -> when (category) {
         SuperToolCategory.FILES_DOCS, SuperToolCategory.STUDY_TASKS -> PrivaIcons.Layers
         SuperToolCategory.MEDIA_AUDIO -> PrivaIcons.CenterFocusStrong

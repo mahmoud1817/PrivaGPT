@@ -65,7 +65,7 @@ fun MacroRoutinesScreen(onBack: () -> Unit) {
     var newTitle by remember { mutableStateOf("") }
     var incClip by remember { mutableStateOf(true) }
     var incRam by remember { mutableStateOf(false) }
-    var incTool by remember { mutableStateOf(SuperToolId.FOCUS_POMODORO.id) }
+    var incTool by remember { mutableStateOf(SuperToolId.TASKS_PLANNER.id) }
     var newTts by remember { mutableStateOf("تم تنفيذ الروتين المخصّص") }
 
     var ttsReady by remember { mutableStateOf(false) }

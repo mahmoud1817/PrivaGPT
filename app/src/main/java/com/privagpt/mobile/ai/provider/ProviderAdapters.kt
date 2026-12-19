@@ -195,7 +195,9 @@ class CloudOpenAiProvider(
             userPrompt = fullUserPrompt,
             history = request.history,
             toolsArray = request.openAiToolsJson,
-            imageJpegFile = request.imageFile
+            imageJpegFile = request.imageFile,
+            temperature = keyStore.generationTemperature.toDouble(),
+            maxTokens = keyStore.generationMaxTokens.takeIf { it > 0 }
         )
     }
 

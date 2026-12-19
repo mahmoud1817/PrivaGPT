@@ -76,7 +76,9 @@ class OpenAiCompatibleClient internal constructor(private val client: OkHttpClie
         userPrompt: String,
         history: List<ChatTurn> = emptyList(),
         toolsArray: JsonArray? = null,
-        imageJpegFile: File? = null
+        imageJpegFile: File? = null,
+        temperature: Double = 0.35,
+        maxTokens: Int? = null
     ): Flow<AiStreamEvent> = callbackFlow {
         val cleanBase = baseUrl.trim().trimEnd('/')
         if (cleanBase.isBlank()) {
@@ -163,7 +165,10 @@ class OpenAiCompatibleClient internal constructor(private val client: OkHttpClie
             val payload = buildJsonObject {
                 put("model", targetModel)
                 put("stream", true)
-                put("temperature", 0.35)
+                put("temperature", temperature.coerceIn(0.0, 2.0))
+                if (maxTokens != null && maxTokens > 0) {
+                    put("max_tokens", maxTokens.coerceIn(64, 8192))
+                }
                 put("messages", messagesArray)
                 if (toolsArray != null && toolsArray.isNotEmpty()) {
                     put("tools", toolsArray)

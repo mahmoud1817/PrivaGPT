@@ -14,7 +14,7 @@ class MacroRoutinesEngineTest {
             title = "Night Mode",
             includeRamBoost = true,
             includeClearClip = true,
-            targetToolId = "focus_pomodoro",
+            targetToolId = "tasks_planner",
             ttsNote = "Ready"
         )
         assertEquals(4, custom.steps.size)
