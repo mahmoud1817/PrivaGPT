@@ -119,7 +119,7 @@ object ScreenCaptureMacro {
             val savedName = saveImageToGallery(context, captured)
             captured.delete()
             if (savedName != null) {
-                Log.i(TAG, "screenshot saved to gallery: $savedName")
+                Log.i(TAG, "screenshot saved to gallery")
                 return@withContext Outcome(
                     true,
                     AppLocale.pick(
@@ -185,7 +185,7 @@ object ScreenCaptureMacro {
             doc.close()
 
             if (saved.success) {
-                Log.i(TAG, "pdf saved: ${saved.displayPath}")
+                Log.i(TAG, "pdf saved")
                 Outcome(
                     true,
                     AppLocale.pick(

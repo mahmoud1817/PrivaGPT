@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="photo_studio_title">استوديو صور PrivaGPT</string>
+    <string name="scam_shield_label">كاشف الاحتيال</string>
     <string name="app_name">PrivaGPT</string>
     <string name="process_text_label">مساعد PrivaGPT</string>
     <string name="quick_tile_label">شاشة PrivaGPT</string>

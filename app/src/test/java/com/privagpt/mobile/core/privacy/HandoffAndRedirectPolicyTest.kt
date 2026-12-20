@@ -15,7 +15,7 @@ import org.junit.Test
 
 class HandoffAndRedirectPolicyTest {
     @Test fun opaqueToolsAndExternalContentHandoffsRequirePolicyGate() {
-        for (name in listOf("browser_search", "youtube_search", "open_url", "whatsapp_message", "OPEN_URL")) {
+        for (name in listOf("browser_search", "youtube_search", "open_url", "whatsapp_message", "telegram_message", "send_message", "OPEN_URL")) {
             assertTrue(name, toolRequiresExternalHandoff(name, ToolKind.BUILTIN))
         }
         assertTrue(toolRequiresExternalHandoff("custom", ToolKind.SHELL_TEMPLATE))

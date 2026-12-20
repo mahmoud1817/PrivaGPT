@@ -51,7 +51,7 @@ if (npuJniRoot != null) {
 
 android {
     sourceSets.getByName("main").java.srcDir(if (offlineOcr) "src/ocr-enabled/java" else "src/ocr-disabled/java")
-    if (offlineOcr) sourceSets.getByName("main").assets.srcDir("src/ocr-enabled/assets")
+    // Keep OCR notices in the source distribution, outside the demo APK.
     if (npuJniRoot != null) sourceSets.getByName("debug").jniLibs.srcDir(npuJniRoot)
     namespace = "com.privagpt.mobile"
     compileSdk = 36
@@ -129,7 +129,14 @@ android {
 
     packaging {
         resources {
-            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            excludes += setOf(
+                "/META-INF/{AL2.0,LGPL2.1}",
+                "META-INF/LICENSE*",
+                "META-INF/NOTICE*",
+                "META-INF/DEPENDENCIES",
+                "META-INF/androidx/**/LICENSE.txt",
+                "okhttp3/internal/publicsuffix/NOTICE"
+            )
         }
         jniLibs {
             // Store native .so libraries uncompressed at 16 KiB-aligned ZIP/ELF boundaries for all builds.

@@ -145,7 +145,7 @@ class SmallModelFunctionCallingTest {
             com.privagpt.mobile.features.keyboardtranslate.Shift.OFF
         )
         val all = rows.flatten()
-        assertFalse("🙏 must be removed from Priva Keyboard", "\uD83D\uDE4F" in all)
+        assertFalse("Folded hands must be removed from Priva Keyboard", "\uD83D\uDE4F" in all)
         assertFalse("🌈 must be removed from Priva Keyboard", "\uD83C\uDF08" in all)
         assertTrue("🤲 should remain available", "\uD83E\uDD32" in all)
     }

@@ -7,7 +7,7 @@
 1. ارفع ملفات هذا المجلد فقط إلى مستودع خاص على خدمة يدعمها Render. مش لازم
    ترفع مشروع Android أو موديلاته.
 2. أنشئ Web Service واحدة على الخطة Free. أمر البناء:
-   npm ci --omit=dev --ignore-scripts
+   npm install --omit=dev --ignore-scripts
    وأمر التشغيل: npm start
    وHealth check: /healthz. متغير HOST يكون 0.0.0.0.
    تقدر تستخدم render.yaml كـ Blueprint من جذر المستودع بدل الإعداد اليدوي.

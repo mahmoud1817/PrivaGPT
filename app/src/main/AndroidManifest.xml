@@ -183,7 +183,7 @@
         <activity
             android:name=".features.photostudio.PhotoStudioActivity"
             android:exported="true"
-            android:label="PrivaGPT Photo Studio"
+            android:label="@string/photo_studio_title"
             android:excludeFromRecents="true"
             android:taskAffinity="">
             <intent-filter>

@@ -28,13 +28,13 @@
         android:shortcutId="scam_shield"
         android:enabled="true"
         android:icon="@mipmap/ic_launcher"
-        android:shortcutShortLabel="@string/quick_tile_label"
-        android:shortcutLongLabel="@string/process_text_label">
+        android:shortcutShortLabel="@string/scam_shield_label"
+        android:shortcutLongLabel="@string/scam_shield_label">
         <intent
             android:action="android.intent.action.VIEW"
             android:targetPackage="@string/shortcut_target_package"
             android:targetClass="com.privagpt.mobile.features.superhub.SuperToolActivity">
-            <extra android:name="extra_open_tool_id" android:value="assistant_shortcuts" />
+            <extra android:name="extra_open_tool_id" android:value="scam_shield" />
         </intent>
     </shortcut>
     <shortcut

@@ -1,6 +1,7 @@
 package com.privagpt.mobile.features.autoreply
 
 import com.privagpt.mobile.core.speech.AppSpeech
+import com.privagpt.mobile.core.privacy.PrivacyFirewall
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -126,6 +127,12 @@ fun AutoReplyScreen(onBack: () -> Unit) {
     }
 
     fun copyAndJumpToLastApp(text: String) {
+        if (PrivacyFirewall.deny("auto_reply")) {
+            statusBanner = com.privagpt.mobile.ui.theme.AppLocale.pick(
+                "الوضع المحلي فقط يمنع تمرير الرد لتطبيق آخر.",
+                "Local-only mode blocks sending this reply to another app.", ctx)
+            return
+        }
         val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(ClipData.newPlainText("PrivaGPT Auto-Reply", text))
         val lastPkg = ScreenContextBus.latestSnapshot.value?.pkg

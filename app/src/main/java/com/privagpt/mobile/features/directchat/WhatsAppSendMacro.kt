@@ -1,6 +1,7 @@
 package com.privagpt.mobile.features.directchat
 
 import android.content.Context
+import com.privagpt.mobile.core.privacy.PrivacyFirewall
 import android.content.Intent
 import android.graphics.Rect
 import android.net.Uri
@@ -81,6 +82,10 @@ object WhatsAppSendMacro {
     ): Outcome {
         val t0 = SystemClock.elapsedRealtime()
         fun ms() = SystemClock.elapsedRealtime() - t0
+        if (PrivacyFirewall.deny("whatsapp_message")) {
+            return Outcome(false, pick("الوضع المحلي فقط يمنع تمرير الرسالة إلى واتساب.",
+                "Local-only mode blocks sharing this message with WhatsApp."), "blocked")
+        }
         val cleanTarget = target.trim()
         val cleanMsg = message.trim()
         if (cleanTarget.isEmpty() || cleanMsg.isEmpty()) {

@@ -88,7 +88,7 @@ class WhatsAppScheduleReceiver : BroadcastReceiver() {
                             includeSendBtn = !outcome.route.endsWith("_autosent")
                         )
                     } catch (t: Throwable) {
-                        Log.e(WhatsAppSendMacro.TAG, "schedule_error id=${item.id.take(8)}: ${t.message}", t)
+                        Log.e(WhatsAppSendMacro.TAG, "schedule_error id=${item.id.take(8)}: ${t.javaClass.simpleName}")
                         postStatusNotification(
                             context,
                             item,

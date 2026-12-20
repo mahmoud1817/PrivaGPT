@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="photo_studio_title">PrivaGPT Photo Studio</string>
+    <string name="scam_shield_label">Scam Shield</string>
     <string name="app_name">PrivaGPT</string>
     <string name="process_text_label">PrivaGPT AI</string>
     <string name="quick_tile_label">PrivaGPT Screen</string>

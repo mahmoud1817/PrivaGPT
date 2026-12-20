@@ -1,6 +1,7 @@
 package com.privagpt.mobile.features.websearch
 
 import com.privagpt.mobile.ui.theme.tr
+import com.privagpt.mobile.core.privacy.PrivacyFirewall
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.filled.Search
@@ -337,6 +338,12 @@ fun WebSearchScreen(
                             OutlinedButton(
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                                 onClick = {
+                                    if (PrivacyFirewall.deny("external_search")) {
+                                        statusBanner = com.privagpt.mobile.ui.theme.AppLocale.pick(
+                                            "الوضع المحلي فقط يمنع فتح الرابط في المتصفح.",
+                                            "Local-only mode blocks opening links in the browser.", ctx)
+                                        return@OutlinedButton
+                                    }
                                     runCatching {
                                         ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(hit.url)))
                                     }.onFailure {

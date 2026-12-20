@@ -417,10 +417,10 @@ object FloatingSmartPortalRail {
                     putExtra(Intent.EXTRA_PROCESS_TEXT, selectedText)
                     putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, false)
                 } else {
-                    SuperToolActivity.attachInternalAuth(service, this)
                     putExtra(ProcessTextActivity.EXTRA_UNIVERSAL_WRITING, true)
                     putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true)
                 }
+                SuperToolActivity.attachInternalAuth(service, this)
                 putExtra(ProcessTextActivity.EXTRA_AUTO_ACTION, action.name)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             }

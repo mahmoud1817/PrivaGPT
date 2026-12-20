@@ -75,6 +75,13 @@ class VaultAndTrampolineSecurityTest {
 
             // Allowlisted static launcher shortcuts remain accessible without internal auth
             assertEquals(
+                SuperToolId.SCAM_SHIELD,
+                SuperToolActivity.resolveAuthorizedToolId(
+                    rawToolId = SuperToolId.SCAM_SHIELD.id,
+                    hasValidAuth = false
+                )
+            )
+            assertEquals(
                 SuperToolId.CIRCLE_TO_SEARCH,
                 SuperToolActivity.resolveAuthorizedToolId(
                     rawToolId = SuperToolId.CIRCLE_TO_SEARCH.id,

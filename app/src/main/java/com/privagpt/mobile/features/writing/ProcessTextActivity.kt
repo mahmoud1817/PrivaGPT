@@ -149,7 +149,7 @@ class ProcessTextActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         val hasInternalAuth = SuperToolActivity.hasValidInternalAuth(this, intent)
         val isUniversal = hasInternalAuth && intent?.getBooleanExtra(EXTRA_UNIVERSAL_WRITING, false) == true
         val initialText = intent?.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString().orEmpty()
-        val autoActionName = intent?.getStringExtra(EXTRA_AUTO_ACTION)?.trim().orEmpty()
+        val autoActionName = if (hasInternalAuth) intent?.getStringExtra(EXTRA_AUTO_ACTION)?.trim().orEmpty() else ""
         val isReadOnly = intent?.getBooleanExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true) ?: true
         val candidateSnap = if (hasInternalAuth) {
             intent?.getStringExtra(EXTRA_SCREEN_SNAPSHOT_JSON)?.let { ScreenSnapshot.fromJson(it) }

@@ -5,7 +5,7 @@ A single-instance Node.js 22+ signaling server for two-person audio calls. It re
 ## Run and test
 
 ```sh
-npm ci --ignore-scripts
+npm install --ignore-scripts
 npm test
 npm start
 curl -fsS http://127.0.0.1:8787/healthz
@@ -15,7 +15,7 @@ The local endpoint is `ws://127.0.0.1:8787/signal` for server development. The A
 
 ### Optional Render deployment (not performed)
 
-Use a repo containing this directory's contents, including the lockfile. You may copy the included `render.yaml` to that repo's root as a Blueprint; for a manually configured Web Service, set Build to `npm ci --omit=dev --ignore-scripts`, Start to `npm start`, Health Check to `/healthz` and `HOST` to `0.0.0.0`. Use one instance. Give both callers the public service URL with `wss://` and `/signal`, not the HTTP health endpoint. [Render WebSockets](https://render.com/docs/websocket), [managed TLS](https://render.com/docs/tls), and [Free service limitations](https://render.com/docs/free) apply. Free hosting can cold-start, restart or suspend; it is not a production uptime guarantee. The template is not evidence of a live deployment.
+Use a repo containing this directory's contents, including the lockfile. You may copy the included `render.yaml` to that repo's root as a Blueprint; for a manually configured Web Service, set Build to `npm install --omit=dev --ignore-scripts`, Start to `npm start`, Health Check to `/healthz` and `HOST` to `0.0.0.0`. Use one instance. Give both callers the public service URL with `wss://` and `/signal`, not the HTTP health endpoint. [Render WebSockets](https://render.com/docs/websocket), [managed TLS](https://render.com/docs/tls), and [Free service limitations](https://render.com/docs/free) apply. Free hosting can cold-start, restart or suspend; it is not a production uptime guarantee. The template is not evidence of a live deployment.
 
 ## Wire protocol and limits
 

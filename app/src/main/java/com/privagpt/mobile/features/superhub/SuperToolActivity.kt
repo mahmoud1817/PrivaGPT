@@ -197,7 +197,7 @@ class SuperToolActivity : ComponentActivity() {
 
         private val EXTERNAL_SHORTCUT_ALLOWLIST = setOf(
             SuperToolId.CIRCLE_TO_SEARCH,
-            SuperToolId.ASSISTANT_SHORTCUTS,
+            SuperToolId.SCAM_SHIELD,
             SuperToolId.WIDGETS_GALLERY
         )
 

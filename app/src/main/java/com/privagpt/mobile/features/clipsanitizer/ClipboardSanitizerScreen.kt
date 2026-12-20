@@ -45,7 +45,7 @@ fun ClipboardSanitizerScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
     var rawText by remember {
         mutableStateOf(
-            "شاهد الفيديو: https://www.youtube.com/watch?v=dQw4w9WgXcQ&si=tracking99&utm_source=ig_share\n" +
+            "اقرأ المقال: https://example.com/article?utm_source=share&si=123\n" +
                 "للتواصل: mahmoud@example.com أو 01012345678\n" +
                 "API: sk-live-secret9876543210abcd"
         )

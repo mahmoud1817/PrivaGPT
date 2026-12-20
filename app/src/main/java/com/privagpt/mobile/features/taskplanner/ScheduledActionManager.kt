@@ -132,6 +132,14 @@ object ScheduledActionManager {
         list(context).filter { it.status == "PENDING" }.forEach { item ->
             if (item.triggerAtEpochMs > now + 2_000L) {
                 registerAlarm(context, item)
+            } else {
+                updateStatus(context, item.id, "DUE")
+                postNotification(
+                    context, item,
+                    AppLocale.pick("فات موعد المهمة. اضغط تنفيذ الآن لتشغيلها.",
+                        "This task is overdue. Tap Run now to start it.", context),
+                    includeRunNowButton = true
+                )
             }
         }
     }
@@ -210,6 +218,9 @@ class ScheduledActionReceiver : BroadcastReceiver() {
 
         val item = ScheduledActionManager.list(context).firstOrNull { it.id == id } ?: return
         val forceNow = action == ScheduledActionManager.ACTION_RUN_NOW
+        // A previously registered alarm may arrive after recovery marked the task due.
+        if (forceNow && item.status != "DUE" && item.status != "FAILED") return
+        if (!forceNow && (action != ScheduledActionManager.ACTION_TRIGGER || item.status != "PENDING")) return
         val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
         val isLocked = km?.isKeyguardLocked == true
         Log.i(ScheduledActionManager.TAG, "action_fired id=${item.id.take(8)} tool=${item.tool} locked=$isLocked forceNow=$forceNow")
@@ -256,7 +267,7 @@ class ScheduledActionReceiver : BroadcastReceiver() {
                     includeRunNowButton = !res.success
                 )
             } catch (t: Throwable) {
-                Log.e(ScheduledActionManager.TAG, "action_error id=${item.id.take(8)}: ${t.message}", t)
+                Log.e(ScheduledActionManager.TAG, "action_error id=${item.id.take(8)}: ${t.javaClass.simpleName}")
                 ScheduledActionManager.updateStatus(
                     context.applicationContext,
                     item.id,

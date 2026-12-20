@@ -1,7 +1,9 @@
 package com.privagpt.mobile.features.photostudio
 
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Process
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -23,11 +25,21 @@ class PhotoStudioActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         @Suppress("DEPRECATION")
-        val sharedUri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            intent?.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-        } else {
-            intent?.getParcelableExtra(Intent.EXTRA_STREAM)
-        }
+        val sharedUri = runCatching {
+            if (intent?.action != Intent.ACTION_SEND || intent?.type?.startsWith("image/") != true) {
+                return@runCatching null
+            }
+            val uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent?.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                intent?.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+            }
+            uri?.takeIf {
+                it.scheme == "content" && !it.authority.isNullOrBlank() &&
+                    checkUriPermission(it, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION) ==
+                    PackageManager.PERMISSION_GRANTED
+            }
+        }.getOrNull()
 
         setContent {
             PrivaGptTheme {

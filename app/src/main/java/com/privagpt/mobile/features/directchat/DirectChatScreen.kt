@@ -1,6 +1,7 @@
 package com.privagpt.mobile.features.directchat
 
 import android.Manifest
+import com.privagpt.mobile.core.privacy.PrivacyFirewall
 import android.app.AlarmManager
 import android.app.TimePickerDialog
 import android.content.ClipboardManager
@@ -149,6 +150,14 @@ fun DirectChatScreen(onBack: () -> Unit, initialTab: Int = 0) {
     ) { granted ->
         hasContactsPerm = granted
         statusBanner = if (granted) "تم تفعيل الوصول لجهات الاتصال ✓" else "يرجى السماح بصلاحية جهات الاتصال للبحث بالاسم"
+    }
+
+    fun handoffBlocked(): Boolean {
+        if (!PrivacyFirewall.deny("direct_chat")) return false
+        statusBanner = com.privagpt.mobile.ui.theme.AppLocale.pick(
+            "الوضع المحلي فقط يمنع تمرير المسودات والروابط لتطبيق آخر.",
+            "Local-only mode blocks sending drafts and links to another app.", ctx)
+        return true
     }
 
     fun recordRecent(digits: String, label: String = "+$digits") {
@@ -773,6 +782,7 @@ fun DirectChatScreen(onBack: () -> Unit, initialTab: Int = 0) {
                             enabled = normalizedDigits.length >= 8,
                             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
                             onClick = {
+                                if (handoffBlocked()) return@OutlinedButton
                                 recordRecent(normalizedDigits)
                                 runCatching {
                                     ctx.startActivity(
@@ -787,6 +797,7 @@ fun DirectChatScreen(onBack: () -> Unit, initialTab: Int = 0) {
                             enabled = normalizedDigits.length >= 8,
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                             onClick = {
+                                if (handoffBlocked()) return@OutlinedButton
                                 recordRecent(normalizedDigits)
                                 runCatching {
                                     ctx.startActivity(
@@ -816,6 +827,7 @@ fun DirectChatScreen(onBack: () -> Unit, initialTab: Int = 0) {
                         Button(
                             enabled = tgUsername.trim().removePrefix("@").isNotBlank(),
                             onClick = {
+                                if (handoffBlocked()) return@Button
                                 runCatching {
                                     ctx.startActivity(
                                         Intent(Intent.ACTION_VIEW, Uri.parse(DirectChatEngine.buildTelegramUsernameUrl(tgUsername)))

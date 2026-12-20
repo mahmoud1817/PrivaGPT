@@ -28,8 +28,8 @@ data class TroubleshootingTip(
 object GuidanceCatalog {
 
     const val LOCAL_VS_CLOUD_SUMMARY =
-        "Local models keep 100% of your commands and screen text on your phone with zero API cost and full offline operation, " +
-            "but use more RAM/battery and run slower on entry devices. Cloud APIs give fast flagship reasoning on any phone (even 3 GB RAM), " +
+        "Local models process prompts on your phone without cloud inference fees, " +
+            "but use more RAM/battery and run slower on entry devices. Cloud APIs run inference remotely, " +
             "at the cost of sending redacted commands/screen text to your chosen provider. Hybrid runs quick commands locally and escalates hard tasks to Cloud."
 
     const val AGENT_CONSENT_SUMMARY =
@@ -120,8 +120,8 @@ object GuidanceCatalog {
             detail = "Close heavy background apps (or use reversible AI RAM Boost if Shizuku is bound), or switch to Cloud API / Hybrid mode."
         ),
         TroubleshootingTip(
-            title = "100% Offline Mode",
-            detail = "Select Mode 1 (Local GGUF) with a downloaded .gguf model. PrivaGPT makes zero network calls during local chat, RAG, or agent execution."
+            title = "Local inference",
+            detail = "Select Mode 1 (Local GGUF) with a downloaded .gguf model. Enable Local-only in Privacy Center to restrict network access. Other apps may still connect."
         )
     )
 

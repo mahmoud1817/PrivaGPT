@@ -308,14 +308,16 @@ class AssistantPopupActivity : ComponentActivity(), TextToSpeech.OnInitListener 
                             // A voice transcript or an exported activity intent is never permission to send.
                             val waParsed = if (!forceQaOnly) DirectChatEngine.parseNaturalCommand(clean) else null
                             val isWhatsAppDraft = !forceQaOnly && ChatUserHandoff.whatsappDraft(clean) != null
-                            if (!forceQaOnly && ActionIntentClassifier.isUnsupportedTelegramMessageRequest(clean)) {
+                            val fastCall = if (!forceQaOnly) ActionIntentClassifier.tryFastDeterministicRoute(clean) else null
+                            val isTelegram = fastCall?.tool == "telegram_message"
+                            if (!forceQaOnly && !isTelegram && ActionIntentClassifier.isUnsupportedTelegramMessageRequest(clean)) {
                                 answer = "لم أرسل أو أجدول رسالة على تيليجرام. افتح المحادثة في التطبيق لمراجعة المسودة."
                                 statusBanner = "لم تُرسل رسالة"
                                 return@launch
                             }
-                            val fastCall = if (!forceQaOnly) ActionIntentClassifier.tryFastDeterministicRoute(clean) else null
-                            val allowAutoWa = container.keyStore.globalAutoApproveAllActions || container.keyStore.whatsappAutoApproveSend
-                            if (!allowAutoWa && (isWhatsAppDraft || waParsed != null || fastCall?.tool == "whatsapp_message")) {
+                            val allowAutoMessage = container.keyStore.globalAutoApproveAllActions ||
+                                (!isTelegram && container.keyStore.whatsappAutoApproveSend)
+                            if (!allowAutoMessage && (isTelegram || isWhatsAppDraft || waParsed != null || fastCall?.tool == "whatsapp_message")) {
                                 answer = "لم أرسل أو أجدول الرسالة. افتح أداة المراسلة وراجع المستلم والنص والوقت قبل التأكيد."
                                 statusBanner = "تحتاج مراجعة"
                                 showMessagingReview = true

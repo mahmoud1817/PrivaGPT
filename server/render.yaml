@@ -4,7 +4,7 @@ services:
     name: privagpt-call-signaling
     runtime: node
     plan: free
-    buildCommand: npm ci --omit=dev --ignore-scripts
+    buildCommand: npm install --omit=dev --ignore-scripts
     startCommand: npm start
     healthCheckPath: /healthz
     envVars:

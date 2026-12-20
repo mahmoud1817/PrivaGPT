@@ -1,6 +1,7 @@
 package com.privagpt.mobile.features.directchat
 
 import android.annotation.SuppressLint
+import com.privagpt.mobile.core.privacy.PrivacyFirewall
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -16,6 +17,7 @@ import android.util.Log
 import android.view.View
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -63,6 +65,15 @@ object WebPagePdfExporter {
         rawUrl: String,
         folder: String = ""
     ): ExportResult {
+        fun blockedExport() = ExportResult(
+            success = false,
+            message = AppLocale.pick(
+                "الوضع المحلي فقط يمنع تحميل صفحات الويب لتصديرها إلى PDF.",
+                "Local-only mode blocks loading web pages for PDF export.",
+                context
+            )
+        )
+        if (PrivacyFirewall.deny("web_pdf")) return blockedExport()
         val url = rawUrl.trim().let {
             if (it.startsWith("http://", true) || it.startsWith("https://", true)) it else "https://$it"
         }
@@ -90,7 +101,7 @@ object WebPagePdfExporter {
                 renderedPages = webOutcome.pageCount
             }
         } catch (t: Throwable) {
-            Log.w(TAG, "offscreen webview export failed for $url: ${t.message}")
+            Log.w(TAG, "offscreen webview export failed: ${t.javaClass.simpleName}")
         }
 
         // Stage 2: Clean multi-page formatted text PDF fallback if offscreen WebView canvas was blank or errored
@@ -98,7 +109,10 @@ object WebPagePdfExporter {
             var textBody = domText
             var title = domTitle
             if (textBody.length < 40) {
-                val fetched = withContext(Dispatchers.IO) { fetchPlainTextFallback(url) }
+                val fetched = withContext(Dispatchers.IO) {
+                    if (PrivacyFirewall.deny("web_pdf")) null else fetchPlainTextFallback(url)
+                }
+                if (PrivacyFirewall.isBlocked()) return blockedExport()
                 if (fetched != null) {
                     if (title.isBlank()) title = fetched.first
                     if (fetched.second.length > textBody.length) textBody = fetched.second
@@ -128,7 +142,7 @@ object WebPagePdfExporter {
         }
 
         return if (saved.success) {
-            Log.i(TAG, "url_pdf_saved path=${saved.displayPath} pages=$renderedPages url=$url")
+            Log.i(TAG, "url_pdf_saved pages=$renderedPages")
             ExportResult(
                 success = true,
                 message = AppLocale.pick(
@@ -182,6 +196,12 @@ object WebPagePdfExporter {
                 var mainFrameFailed = false
 
                 webView.webViewClient = object : WebViewClient() {
+                    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                        // Local-only can be enabled while the offscreen page is still loading.
+                        if (PrivacyFirewall.isBlocked()) return WebResourceResponse("text/plain", "UTF-8", null)
+                        return null
+                    }
+
                     override fun onPageFinished(view: WebView?, loadedUrl: String?) {
                         if (!loadedUrl.isNullOrBlank() && loadedUrl != "about:blank" && !pageLoaded.isCompleted) {
                             pageLoaded.complete(true)
@@ -206,10 +226,11 @@ object WebPagePdfExporter {
                 webView.measure(widthSpec, heightSpec)
                 webView.layout(0, 0, PAGE_WIDTH, PAGE_HEIGHT)
 
+                if (PrivacyFirewall.deny("web_pdf")) return@withContext WebRenderOutcome(null, 0, "", "")
                 webView.loadUrl(url)
                 val finished = withTimeoutOrNull(18_000L) { pageLoaded.await() } ?: false
                 if (!finished || mainFrameFailed) {
-                    Log.w(TAG, "webview load incomplete finished=$finished failed=$mainFrameFailed url=$url")
+                    Log.w(TAG, "webview load incomplete finished=$finished failed=$mainFrameFailed")
                     return@withContext WebRenderOutcome(null, 0, "", "")
                 }
 

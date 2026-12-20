@@ -150,14 +150,14 @@ object AutoReplyEngine {
                 SmartReplyOption("✅ Confirm", "أنا متاح الآن، تفضل أنا في انتظارك عند العنوان."),
                 SmartReplyOption("⏳ Later", "من فضلك اترك الطلب عند الأمن أو انتظرني 5 دقائق."),
                 SmartReplyOption("❓ Clarify", "ممكن تتصل بي عند وصولك للبوابة أو ترسل موقعك؟"),
-                SmartReplyOption("🙏 Decline", "غير متاح حالياً، يرجى إعادة جدولة التوصيل لغداً.")
+                SmartReplyOption("❌ Decline", "غير متاح حالياً، يرجى إعادة جدولة التوصيل لغداً.")
             )
         } else {
             listOf(
                 SmartReplyOption("✅ Confirm", "I'm ready now, please go ahead and bring it up."),
                 SmartReplyOption("⏳ Later", "Please leave the package at the reception or wait 5 minutes."),
                 SmartReplyOption("❓ Clarify", "Could you share your live location or call at the gate?"),
-                SmartReplyOption("🙏 Decline", "I'm away right now, please reschedule delivery for tomorrow.")
+                SmartReplyOption("❌ Decline", "I'm away right now, please reschedule delivery for tomorrow.")
             )
         }
 
@@ -166,14 +166,14 @@ object AutoReplyEngine {
                 SmartReplyOption("✅ Confirm", "الموعد مناسب لي، وأؤكّد حضوري إن شاء الله."),
                 SmartReplyOption("⏳ Later", "هل يمكننا تأجيل الاجتماع نصف ساعة أو نقله إلى الغد؟"),
                 SmartReplyOption("❓ Clarify", "هل يمكنك إرسال رابط الاجتماع وجدول أعماله؟"),
-                SmartReplyOption("🙏 Decline", "أعتذر لعدم التفرغ في هذا الوقت، سنحدد موعداً بديلاً.")
+                SmartReplyOption("❌ Decline", "أعتذر لعدم التفرغ في هذا الوقت، سنحدد موعداً بديلاً.")
             )
         } else {
             listOf(
                 SmartReplyOption("✅ Confirm", "Sounds good, this meeting time is confirmed on my calendar."),
                 SmartReplyOption("⏳ Later", "Could we push this back 30 minutes or move it to tomorrow?"),
                 SmartReplyOption("❓ Clarify", "Please share the meeting link and agenda ahead of time."),
-                SmartReplyOption("🙏 Decline", "Sorry, I can't make this slot — let's pick an alternative time.")
+                SmartReplyOption("❌ Decline", "Sorry, I can't make this slot — let's pick an alternative time.")
             )
         }
 
@@ -182,14 +182,14 @@ object AutoReplyEngine {
                 SmartReplyOption("✅ Confirm", "السعر مناسب، يرجى إرسال بيانات التحويل أو الفاتورة لتأكيد الطلب."),
                 SmartReplyOption("⏳ Later", "سأراجع المبلغ وأؤكد لك التحويل خلال ساعة."),
                 SmartReplyOption("❓ Clarify", "هل يشمل هذا السعر التوصيل أم يوجد خصم متاح؟"),
-                SmartReplyOption("🙏 Decline", "شكراً على العرض، لكن الميزانية لا تناسبني حالياً.")
+                SmartReplyOption("❌ Decline", "شكراً على العرض، لكن الميزانية لا تناسبني حالياً.")
             )
         } else {
             listOf(
                 SmartReplyOption("✅ Confirm", "That pricing works — please send the invoice or payment details."),
                 SmartReplyOption("⏳ Later", "Let me review the total and get back to you shortly."),
                 SmartReplyOption("❓ Clarify", "Does this quote include delivery fees and taxes?"),
-                SmartReplyOption("🙏 Decline", "Thank you for the quote, we'll pass for now.")
+                SmartReplyOption("❌ Decline", "Thank you for the quote, we'll pass for now.")
             )
         }
 
@@ -198,14 +198,14 @@ object AutoReplyEngine {
                 SmartReplyOption("✅ Confirm", "أنا متابع للموضوع فوراً وسأتعامل معه الآن."),
                 SmartReplyOption("⏳ Later", "أنهي أمراً عاجلاً وسأراجع معك خلال 10 دقائق."),
                 SmartReplyOption("❓ Clarify", "أرسل لي تفاصيل الخطأ أو صورة للشاشة لنحله سريعاً."),
-                SmartReplyOption("🙏 Decline", "المعذرة، تواصل مع الدعم المختص بشكل مباشر لسرعة التنفيذ.")
+                SmartReplyOption("❌ Decline", "المعذرة، تواصل مع الدعم المختص بشكل مباشر لسرعة التنفيذ.")
             )
         } else {
             listOf(
                 SmartReplyOption("✅ Confirm", "On it right now — checking this immediately."),
                 SmartReplyOption("⏳ Later", "I'll wrap up what I'm doing and handle this in 10 minutes."),
                 SmartReplyOption("❓ Clarify", "Please share the exact error or screenshot so I can resolve it fast."),
-                SmartReplyOption("🙏 Decline", "Please escalate directly to the on-call owner for faster turnaround.")
+                SmartReplyOption("❌ Decline", "Please escalate directly to the on-call owner for faster turnaround.")
             )
         }
 
@@ -214,14 +214,14 @@ object AutoReplyEngine {
                 SmartReplyOption("✅ Confirm", "وعليكم السلام ورحمة الله، أهلاً بك! كيف أساعدك؟"),
                 SmartReplyOption("⏳ Later", "أهلًا بك. لا يمكنني الرد الآن، وسأتواصل معك بعد قليل."),
                 SmartReplyOption("❓ Clarify", "أهلاً، تحت أمرك — بخصوص أي موضوع؟"),
-                SmartReplyOption("🙏 Decline", "شكراً لتواصلك، يومك سعيد!")
+                SmartReplyOption("❌ Decline", "شكراً لتواصلك، يومك سعيد!")
             )
         } else {
             listOf(
                 SmartReplyOption("✅ Confirm", "Hello! Doing great, how can I help you?"),
                 SmartReplyOption("⏳ Later", "Hi there! In the middle of something, I'll message back soon."),
                 SmartReplyOption("❓ Clarify", "Hey! Let me know the details whenever you have a moment."),
-                SmartReplyOption("🙏 Decline", "Thanks for reaching out, have a great day!")
+                SmartReplyOption("❌ Decline", "Thanks for reaching out, have a great day!")
             )
         }
 
@@ -230,14 +230,14 @@ object AutoReplyEngine {
                 SmartReplyOption("✅ Confirm", "وصلت رسالتك، وأنا متفق معك."),
                 SmartReplyOption("⏳ Later", "شكراً لك، سأراجع وأرد عليك في أقرب وقت."),
                 SmartReplyOption("❓ Clarify", "هل يمكنك توضيح هذه النقطة؟"),
-                SmartReplyOption("🙏 Decline", "شكراً جزيلاً، غير مناسب لي حالياً.")
+                SmartReplyOption("❌ Decline", "شكراً جزيلاً، غير مناسب لي حالياً.")
             )
         } else {
             listOf(
                 SmartReplyOption("✅ Confirm", "Got it, thank you — sounds good!"),
                 SmartReplyOption("⏳ Later", "Thanks for letting me know, I'll follow up shortly."),
                 SmartReplyOption("❓ Clarify", "Could you share a bit more detail on that?"),
-                SmartReplyOption("🙏 Decline", "Thanks anyway, I won't be able to do this right now.")
+                SmartReplyOption("❌ Decline", "Thanks anyway, I won't be able to do this right now.")
             )
         }
     }

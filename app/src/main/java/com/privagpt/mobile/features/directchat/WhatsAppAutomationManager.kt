@@ -1,6 +1,7 @@
 package com.privagpt.mobile.features.directchat
 
 import android.Manifest
+import com.privagpt.mobile.core.privacy.PrivacyFirewall
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
@@ -131,6 +132,11 @@ object WhatsAppAutomationManager {
         message: String,
         autoClickSend: Boolean = true
     ): Pair<Boolean, String> {
+        if (PrivacyFirewall.deny("whatsapp_message")) {
+            return false to com.privagpt.mobile.ui.theme.AppLocale.pick(
+                "الوضع المحلي فقط يمنع تمرير الرسالة إلى واتساب.",
+                "Local-only mode blocks sharing this message with WhatsApp.", context)
+        }
         val cleanDigits = normalizedDigits.filter { it.isDigit() }
         if (cleanDigits.length < 8) {
             return false to "رقم غير صالح للواتساب"
